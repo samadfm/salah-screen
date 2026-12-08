@@ -10,7 +10,7 @@ Runs on a Raspberry Pi, an old PC, Windows, macOS, Linux or Android. No subscrip
 ![Runs on](https://img.shields.io/badge/runs%20on-Raspberry%20Pi%20%7C%20Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-0b7a5a)
 ![Offline](https://img.shields.io/badge/works-offline-0b7a5a)
 
-**[Not technical? Start with the step by step beginner's guide](docs/beginners-guide.md)**  ·  [Screenshots](#screenshots)  ·  [Install](#install)
+**[Live demo](https://samadfm.github.io/salah-screen/display/)**  ·  **[Not technical? Start with the step by step beginner's guide](docs/beginners-guide.md)**  ·  [Screenshots](#screenshots)  ·  [Install](#install)
 
 <img src="docs/screenshots/masjid.png" alt="Salah Screen in masjid mode showing Adhan and Iqamah times, Jumu'ah, weather and a scrolling message" width="900">
 
