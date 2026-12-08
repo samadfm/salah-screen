@@ -29,6 +29,7 @@
     },
     alerts: { silencePhone: true, silenceBeforeMin: 2, blackoutMin: 10, jumuahBlackoutMin: 40 },
     night: { enabled: true, start: '22:30', end: '03:30' },
+    ramadan: { mode: 'auto', imsakMin: 0 },
     slides: []
   };
 
@@ -211,6 +212,13 @@
     s = s % 60;
     return (h ? h + ':' : '') + String(m).padStart(h ? 2 : 1, '0') + ':' + String(s).padStart(2, '0');
   }
+  // Hijri month number (9 is Ramadan) for the local date, with the admin's day correction.
+  function hijriMonth(now, cfg) {
+    try {
+      var p = zoneParts(now, cfg.location.tz), d = new Date(Date.UTC(p.y, p.m - 1, p.d + (Number(cfg.calc.hijriOffset) || 0), 12));
+      return +new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { timeZone: 'UTC', month: 'numeric' }).format(d);
+    } catch (e) { return 0; }
+  }
   function hijri(now, cfg, afterMaghrib) {
     try {
       var p = zoneParts(now, cfg.location.tz);
@@ -225,6 +233,6 @@
     PRAYERS: PRAYERS, SALAH: SALAH, DEFAULTS: DEFAULTS, MASJID_PRESET: MASJID_PRESET,
     merge: merge, withDefaults: withDefaults, loadConfig: loadConfig, readLocal: readLocal, writeLocal: writeLocal,
     zoneParts: zoneParts, zonedToUtc: zonedToUtc, hm: hm, schedule: schedule, dayTimes: dayTimes,
-    fmtTime: fmtTime, fmtCountdown: fmtCountdown, hijri: hijri, parseTimetable: parseTimetable
+    fmtTime: fmtTime, fmtCountdown: fmtCountdown, hijri: hijri, hijriMonth: hijriMonth, parseTimetable: parseTimetable
   };
 })(typeof window !== 'undefined' ? window : globalThis);

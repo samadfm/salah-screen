@@ -34,6 +34,12 @@ body{background:var(--bg);color:var(--text);font-family:system-ui,"Segoe UI",Rob
 .next.iqamah-soon{background:var(--accent);color:#fff}
 .next.iqamah-soon .nm,.next.iqamah-soon .lbl,.next.iqamah-soon .nx-right,.next.iqamah-soon .nx-right b{color:#fff}
 
+.ramadan{flex:none;display:flex;align-items:center;justify-content:space-between;gap:2vw;padding:.9vh 2vw;border-radius:1.6vh;
+  background:#3b2a6b;color:#fff;font-size:min(3.4vh,2.1vw);font-weight:600}
+.ramadan[hidden]{display:none}
+.ramadan b{font-size:1.2em;font-variant-numeric:tabular-nums}
+.ramadan .rm-title{font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#f6c453}
+.ramadan .rm-cd{font-variant-numeric:tabular-nums;font-weight:800}
 /* main */
 .main{flex:1;min-height:0;display:flex;gap:1.6vw}
 .table{flex:1.9 1 0;min-width:0;display:flex;flex-direction:column;gap:.8vh}

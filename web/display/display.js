@@ -162,6 +162,24 @@
     } else if (cur < 0) right.textContent = 'Between prayers';
   }
 
+  /* ---------- Ramadan: Suhoor ends at Fajr (minus imsak minutes), Iftar at Maghrib ---------- */
+  function renderRamadan(now) {
+    var r = cfg.ramadan || {}, box = $('ramadan');
+    var on = r.mode === 'on' || (r.mode === 'auto' && M.hijriMonth(now, cfg) === 9);
+    box.hidden = !on;
+    if (!on) return;
+    var imsak = (Number(r.imsakMin) || 0) * 60000, t = now.getTime();
+    var suhoor = new Date(sched.rows[0].start.getTime() - imsak), iftar = sched.rows[3].start;
+    var nextSuhoor = new Date(sched.tomorrowFajr.getTime() - imsak);
+    $('rmSuhoor').textContent = M.fmtTime(t < iftar.getTime() ? suhoor : nextSuhoor, cfg);
+    $('rmIftar').textContent = M.fmtTime(iftar, cfg);
+    var cd;
+    if (t < suhoor.getTime()) cd = 'Suhoor ends in ' + M.fmtCountdown(suhoor - t);
+    else if (t < iftar.getTime()) cd = 'Iftar in ' + M.fmtCountdown(iftar - t);
+    else cd = 'Suhoor ends in ' + M.fmtCountdown(nextSuhoor - t);
+    $('rmCd').textContent = cd;
+  }
+
   /* ---------- overlays: silence phone, salah in progress, night clock ---------- */
   function congregations() {
     var list = [];
@@ -371,6 +389,7 @@
       $('hijri').textContent = M.hijri(now, cfg, maghrib && now >= maghrib);
       $('loc').textContent = cfg.location.name || '';
       renderNext(now);
+      renderRamadan(now);
       // daily refresh at 03:05 picks up new versions of this page
       if (p.h === 3 && p.mi === 5 && p.s === 0 && !st) location.reload();
     } catch (e) {

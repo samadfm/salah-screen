@@ -111,6 +111,9 @@ Salah Screen must already run on a server (Option A or B) in the same building.
 * **Screen** tab: add a scrolling message, rename prayers in your language, and set the night clock.
 * **General** tab: upload your masjid logo.
 
+### Ramadan
+On the **Screen** tab, **Ramadan mode** is set to *Automatic during the month of Ramadan* by default. In Ramadan the screen shows when Suhoor ends and when Iftar starts, with a live countdown. If your masjid stops Suhoor a few minutes before Fajr, enter that number in *Suhoor ends this many minutes before Fajr*. Choose *Always on* to test it before Ramadan, and use *Hijri date correction* on the Prayer times tab if Ramadan starts a day earlier or later in your country.
+
 ---
 
 ## Common questions

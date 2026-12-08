@@ -31,6 +31,7 @@ Salah Screen is one small program that you own. It calculates prayer times on th
 | Next prayer with a live countdown | Full screen **Please switch off your phone** reminder before Iqamah |
 | Weather now and for the next 4 hours | Dark screen during Salah and Jumu'ah |
 | Light by day, dark after Maghrib | Rotating slides: hadith, Quran verses, announcements, events |
+| **Ramadan mode**: Suhoor and Iftar times with a live countdown | **Ramadan mode**: Suhoor (with optional imsak minutes) and Iftar countdown for the whole masjid |
 | Dim **night clock** that saves power | Donation and Zakat slides with your QR code, Hajj and Umrah posters |
 | Works on any TV, tablet or old monitor | Scrolling message bar, masjid name and logo |
 
@@ -161,7 +162,7 @@ go build -o salah-screen .        # Go 1.24 or newer
 
 * Arabic, Urdu, Turkish, Malay and other interface languages with right to left layout
 * Several screens per masjid (men, women, entrance) with their own slides
-* Adhan audio, Ramadan Suhoor and Iftar countdowns, Eid prayer times
+* Adhan audio and Eid prayer times
 * Android TV app and a ready to flash Raspberry Pi image
 
 Ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).

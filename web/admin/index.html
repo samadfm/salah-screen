@@ -136,6 +136,10 @@
     <h3>Prayer names</h3>
     <p class="help">Write them in any language, for example فجر or Fajr.</p>
     <div class="grid3" id="namesGrid"></div>
+    <h3>Ramadan</h3>
+    <label>Ramadan mode <select data-path="ramadan.mode"><option value="auto">Automatic during the month of Ramadan</option><option value="on">Always on</option><option value="off">Off</option></select></label>
+    <label>Suhoor ends this many minutes before Fajr (imsak, 0 means at Fajr) <input type="number" min="0" max="30" data-path="ramadan.imsakMin"></label>
+    <p class="help">When Ramadan mode is on, the screen shows Suhoor and Iftar times with a live countdown to the next one.</p>
     <h3>Night clock</h3>
     <label class="chk"><input type="checkbox" data-path="night.enabled"> At night show only a dim clock on a black screen</label>
     <div class="grid2">
