@@ -1,5 +1,5 @@
 # Small multi platform image: docker run -d -p 8080:8080 -v salah:/data ghcr.io/samadfm/salah-screen
-FROM golang:1.24-alpine AS build
+FROM golang:1.25-alpine AS build
 WORKDIR /src
 COPY . .
 ARG VERSION=dev
