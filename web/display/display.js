@@ -1,0 +1,395 @@
+/* Salah Screen display logic. SPDX-License-Identifier: AGPL-3.0-or-later
+   All text from the settings is inserted with textContent, never as HTML. */
+(function () {
+  'use strict';
+  var M = window.SalahScreen;
+  var cfg = M.withDefaults(null), source = 'default';
+  var sched = null, minuteKey = '', dayKey = '';
+  var slides = [], slideIdx = 0, slideTimer = null;
+  var weatherData = null, weatherAt = 0;
+  var covered = false;
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function safeImg(u) { return typeof u === 'string' && (/^\/media\/[a-f0-9]{24}\.(png|jpg|webp|gif)$/.test(u) || /^data:image\/(png|jpeg|webp|gif);base64,/.test(u)) ? u : ''; }
+  function name(k) { return (cfg.display.names && cfg.display.names[k]) || k; }
+
+  var METHOD_NAMES = {
+    MuslimWorldLeague: 'Muslim World League', NorthAmerica: 'ISNA (North America)', Egyptian: 'Egyptian Authority',
+    Karachi: 'Univ. of Islamic Sciences, Karachi', UmmAlQura: 'Umm al-Qura, Makkah', Dubai: 'Dubai', Qatar: 'Qatar',
+    Kuwait: 'Kuwait', Singapore: 'Singapore', Turkey: 'Diyanet, Turkey', Tehran: 'Tehran', MoonsightingCommittee: 'Moonsighting Committee'
+  };
+
+  /* ---------- settings ---------- */
+  function applyConfig() {
+    var d = cfg.display, b = document.body;
+    b.classList.toggle('mode-masjid', cfg.site.mode === 'masjid');
+    b.classList.toggle('mode-home', cfg.site.mode !== 'masjid');
+    if (/^#[0-9a-fA-F]{6}$/.test(d.accent || '')) document.documentElement.style.setProperty('--accent', d.accent);
+    document.title = cfg.site.name || 'Prayer Times';
+    $('site').textContent = cfg.site.name || '';
+    var logo = safeImg(cfg.site.logo);
+    $('logo').hidden = !logo; if (logo) $('logo').src = logo;
+    var t = (d.ticker || '').trim();
+    $('ticker').hidden = !t;
+    $('tickerText').textContent = t;
+    document.documentElement.style.setProperty('--tick-s', Math.max(15, t.length / 6) + 's');
+    $('hint').hidden = source !== 'default';
+    minuteKey = ''; dayKey = '';
+    buildSlides(true);
+  }
+
+  function reloadConfig() {
+    return M.loadConfig().then(function (r) {
+      if (!r.changed) return;
+      cfg = r.cfg; source = r.source;
+      applyConfig();
+    });
+  }
+
+  /* ---------- table ---------- */
+  function columns() {
+    var d = cfg.display, cols = [{ key: 'name', label: 'Prayer', w: '1.1fr' }];
+    cols.push({ key: 'start', label: d.showIqamah ? 'Adhan' : 'Starts', w: '1fr' });
+    if (d.showIqamah) cols.push({ key: 'iqamah', label: 'Iqamah', w: '1fr' });
+    if (d.showStartEnd) cols.push({ key: 'end', label: 'Ends', w: '1.3fr' });
+    return cols;
+  }
+
+  function renderTable(now) {
+    var d = cfg.display, cols = columns(), head = $('tableHead'), rowsEl = $('rows');
+    var tpl = cols.map(function (c) { return c.w; }).join(' ');
+    $('table').style.setProperty('--cols', tpl);
+    head.textContent = '';
+    cols.forEach(function (c) { head.appendChild(el('span', null, c.label)); });
+    rowsEl.textContent = '';
+    var cur = currentIndex(now);
+    var endNotes = { fajr: 'at sunrise', dhuhr: 'when Asr begins', asr: 'at sunset', maghrib: 'when Isha begins', isha: '' };
+    var count = 0;
+    sched.rows.forEach(function (r, i) {
+      var isJumuah = sched.isFriday && r.key === 'dhuhr' && sched.jumuah.length && d.showIqamah;
+      var row = el('div', 'row');
+      if (i === cur) row.classList.add('current');
+      else if (r.end && now >= r.end) row.classList.add('passed');
+      cols.forEach(function (c) {
+        var cell = el('div');
+        if (c.key === 'name') cell.textContent = isJumuah ? name('jumuah') : name(r.key);
+        else if (c.key === 'start') cell.textContent = M.fmtTime(r.start, cfg);
+        else if (c.key === 'iqamah') cell.textContent = isJumuah ? sched.jumuah.map(function (j) { return M.fmtTime(j, cfg); }).join(' · ') : M.fmtTime(r.iqamah, cfg);
+        else if (c.key === 'end') {
+          cell.className = 'muted';
+          cell.textContent = M.fmtTime(r.end, cfg);
+          var note = r.key === 'isha' && cfg.calc.ishaEnds !== 'fajr' ? 'middle of the night' : endNotes[r.key];
+          if (r.key === 'isha' && cfg.calc.ishaEnds === 'fajr') note = 'at Fajr';
+          if (note) cell.appendChild(el('span', 'sub', note));
+        }
+        row.appendChild(cell);
+      });
+      rowsEl.appendChild(row); count++;
+      if (r.key === 'fajr' && d.showIqamah && !d.showStartEnd) {
+        var sr = el('div', 'row info');
+        cols.forEach(function (c, j) { sr.appendChild(el('div', null, j === 0 ? name('sunrise') : (c.key === 'start' ? M.fmtTime(sched.sunrise, cfg) : ''))); });
+        rowsEl.appendChild(sr); count++;
+      }
+    });
+    rowsEl.style.gridTemplateRows = 'repeat(' + count + ',minmax(0,1fr))';
+
+    var src = sched.source === 'timetable' ? 'Masjid timetable' : (METHOD_NAMES[cfg.calc.method] || cfg.calc.method) + (cfg.calc.madhab === 'hanafi' ? ' · Asr Hanafi' : '');
+    $('footLeft').textContent = src;
+    var right = 'Sunrise ' + M.fmtTime(sched.sunrise, cfg) + '   Sunset ' + M.fmtTime(sched.sunset, cfg);
+    if (d.showIqamah && sched.jumuah.length && !sched.isFriday) right += '   ' + name('jumuah') + ' ' + sched.jumuah.map(function (j) { return M.fmtTime(j, cfg); }).join(' · ');
+    $('footRight').textContent = right;
+  }
+
+  function currentIndex(now) {
+    for (var i = 0; i < sched.rows.length; i++) {
+      var r = sched.rows[i];
+      if (r.start && r.end && now >= r.start && now < r.end) return i;
+    }
+    return -1;
+  }
+
+  /* ---------- next prayer bar ---------- */
+  function renderNext(now) {
+    var d = cfg.display, bar = $('next'), right = $('nextRight');
+    var t = now.getTime(), lbl, nm, target, soon = false;
+    // waiting for an iqamah?
+    var waiting = null;
+    if (d.showIqamah) {
+      sched.rows.forEach(function (r) {
+        var iq = r.iqamah;
+        if (sched.isFriday && r.key === 'dhuhr' && sched.jumuah.length) iq = sched.jumuah[0];
+        if (!waiting && r.start && iq && t >= r.start.getTime() && t < iq.getTime()) waiting = { r: r, iq: iq };
+      });
+    }
+    if (waiting) {
+      lbl = 'Iqamah'; nm = (sched.isFriday && waiting.r.key === 'dhuhr' ? name('jumuah') : name(waiting.r.key)) + '  ' + M.fmtTime(waiting.iq, cfg);
+      target = waiting.iq; soon = true;
+    } else {
+      var nx = null;
+      sched.rows.forEach(function (r) { if (!nx && r.start && r.start.getTime() > t) nx = r; });
+      if (nx) {
+        lbl = 'Next prayer';
+        nm = (sched.isFriday && nx.key === 'dhuhr' && d.showIqamah && sched.jumuah.length ? name('jumuah') : name(nx.key)) + '  ' + M.fmtTime(nx.start, cfg);
+        target = nx.start;
+      } else {
+        lbl = 'Next prayer (tomorrow)'; nm = name('fajr') + '  ' + M.fmtTime(sched.tomorrowFajr, cfg); target = sched.tomorrowFajr;
+      }
+    }
+    $('nextLbl').textContent = lbl;
+    $('nextNm').textContent = nm;
+    $('nextCd').textContent = (soon ? '' : '- ') + M.fmtCountdown(target.getTime() - t);
+    bar.classList.toggle('iqamah-soon', soon);
+
+    right.textContent = '';
+    var cur = currentIndex(now);
+    if (cur >= 0 && d.showStartEnd) {
+      right.appendChild(document.createTextNode('Now: '));
+      right.appendChild(el('b', null, name(sched.rows[cur].key)));
+      right.appendChild(el('br'));
+      right.appendChild(document.createTextNode('Ends at ' + M.fmtTime(sched.rows[cur].end, cfg)));
+    } else if (t < sched.rows[0].start.getTime() && sched.prevIshaEnd && t < sched.prevIshaEnd.getTime() && d.showStartEnd) {
+      right.appendChild(document.createTextNode('Now: '));
+      right.appendChild(el('b', null, name('isha')));
+      right.appendChild(el('br'));
+      right.appendChild(document.createTextNode('Ends at ' + M.fmtTime(sched.prevIshaEnd, cfg)));
+    } else if (!waiting && d.showIqamah) {
+      var nx2 = null;
+      sched.rows.forEach(function (r) { if (!nx2 && r.start && r.start.getTime() > t) nx2 = r; });
+      var iq2 = nx2 ? nx2.iqamah : sched.tomorrowFajrIqamah;
+      if (nx2 && sched.isFriday && nx2.key === 'dhuhr' && sched.jumuah.length) iq2 = sched.jumuah[0];
+      if (iq2) right.textContent = 'Iqamah ' + M.fmtTime(iq2, cfg);
+    } else if (cur < 0) right.textContent = 'Between prayers';
+  }
+
+  /* ---------- overlays: silence phone, salah in progress, night clock ---------- */
+  function congregations() {
+    var list = [];
+    sched.rows.forEach(function (r) {
+      if (sched.isFriday && r.key === 'dhuhr' && sched.jumuah.length) {
+        sched.jumuah.forEach(function (j) { list.push({ key: 'jumuah', at: j }); });
+      } else if (r.iqamah) list.push({ key: r.key, at: r.iqamah });
+    });
+    return list;
+  }
+
+  function overlayState(now) {
+    var a = cfg.alerts, t = now.getTime();
+    if (cfg.display.showIqamah && a.silencePhone) {
+      var list = congregations();
+      for (var i = 0; i < list.length; i++) {
+        var at = list[i].at.getTime();
+        var before = (Number(a.silenceBeforeMin) || 0) * 60000;
+        var during = (list[i].key === 'jumuah' ? (Number(a.jumuahBlackoutMin) || 40) : (Number(a.blackoutMin) || 0)) * 60000;
+        if (t >= at - before && t < at) return { kind: 'silence', item: list[i] };
+        if (t >= at && t < at + during) return { kind: 'salah', item: list[i] };
+      }
+    }
+    if (cfg.night.enabled) {
+      var s = M.hm(cfg.night.start), e = M.hm(cfg.night.end);
+      if (s && e) {
+        var p = M.zoneParts(now, cfg.location.tz), m = p.h * 60 + p.mi, sm = s[0] * 60 + s[1], em = e[0] * 60 + e[1];
+        var on = sm <= em ? (m >= sm && m < em) : (m >= sm || m < em);
+        if (on) return { kind: 'night' };
+      }
+    }
+    return null;
+  }
+
+  function renderOverlay(st, now) {
+    $('ovSilence').hidden = !st || st.kind !== 'silence';
+    $('ovSalah').hidden = !st || st.kind !== 'salah';
+    $('ovNight').hidden = !st || st.kind !== 'night';
+    var isCovered = !!st;
+    if (isCovered !== covered) {
+      covered = isCovered;
+      document.body.classList.toggle('covered', covered);
+      if (covered) stopSlides(); else buildSlides(false);
+    }
+    if (!st) return;
+    if (st.kind === 'silence') {
+      $('ovSilenceSub').textContent = (st.item.key === 'jumuah' ? name('jumuah') : name(st.item.key)) + ' Iqamah in ' + M.fmtCountdown(st.item.at.getTime() - now.getTime());
+    } else if (st.kind === 'salah') {
+      $('ovSalahTitle').textContent = (st.item.key === 'jumuah' ? name('jumuah') : name(st.item.key)) + ' in progress';
+      $('ovSalahClock').textContent = M.fmtTime(now, cfg);
+    } else if (st.kind === 'night') {
+      var txt = M.fmtTime(now, cfg), box = $('nightTime');
+      var m = /^(.*?)\s?(AM|PM)$/.exec(txt);
+      box.textContent = m ? m[1] : txt;
+      if (m) box.appendChild(el('span', 'ap', m[2]));
+      var k = Math.floor(Date.now() / 600000) % 9;
+      box.style.transform = 'translate(calc(-50% + ' + [0, -3, 3, 0, -3, 3, 0, -3, 3][k] + 'vw),calc(-50% + ' + [0, 0, 0, -3, -3, -3, 3, 3, 3][k] + 'vh))';
+    }
+  }
+
+  /* ---------- slides and weather panel ---------- */
+  function slideActive(s, p) {
+    if (!s || s.enabled === false) return false;
+    if (Array.isArray(s.days) && s.days.length && s.days.indexOf(p.wd) < 0) return false;
+    var today = p.y + '-' + String(p.m).padStart(2, '0') + '-' + String(p.d).padStart(2, '0');
+    if (s.from && today < s.from) return false;
+    if (s.to && today > s.to) return false;
+    return true;
+  }
+
+  function buildSlides(force) {
+    var panel = $('panel'), p = M.zoneParts(new Date(), cfg.location.tz), d = cfg.display;
+    var list = [];
+    if (d.showWeather) list.push({ type: 'weather' });
+    if (d.showSlides) (cfg.slides || []).forEach(function (s) { if (slideActive(s, p)) list.push(s); });
+    var sig = JSON.stringify(list);
+    if (!force && sig === panel.dataset.sig && slideTimer) return;
+    panel.dataset.sig = sig;
+    stopSlides();
+    panel.textContent = '';
+    panel.hidden = !list.length;
+    slides = list.map(function (s) {
+      var node = el('div', 'slide');
+      if (s.type === 'weather') { node.classList.add('weather'); renderWeather(node); }
+      else if (s.type === 'image') {
+        node.classList.add('img');
+        var src = safeImg(s.image);
+        if (src) { var im = el('img'); im.src = src; im.alt = s.title || ''; node.appendChild(im); }
+        if (s.title) node.appendChild(el('div', 's-src', s.title));
+      } else {
+        if (s.title) node.appendChild(el('div', 's-title', s.title));
+        var body = el('div', 's-body', s.body || '');
+        if (/[؀-ۿ]/.test(s.body || '') && !/[A-Za-z]/.test(s.body || '')) body.classList.add('ar');
+        node.appendChild(body);
+        if (s.source) node.appendChild(el('div', 's-src', s.source));
+      }
+      panel.appendChild(node);
+      return { def: s, node: node };
+    });
+    slideIdx = 0;
+    if (slides.length) { slides[0].node.classList.add('on'); scheduleNext(); }
+  }
+  function stopSlides() { clearTimeout(slideTimer); slideTimer = null; }
+  function scheduleNext() {
+    if (slides.length < 2) return;
+    var cur = slides[slideIdx].def, secs = Number(cur.duration) || Number(cfg.display.slideSeconds) || 12;
+    if (cur.type === 'weather') secs = Math.max(secs, 15);
+    slideTimer = setTimeout(function () {
+      slides[slideIdx].node.classList.remove('on');
+      slideIdx = (slideIdx + 1) % slides.length;
+      slides[slideIdx].node.classList.add('on');
+      scheduleNext();
+    }, secs * 1000);
+  }
+
+  var WMAP = { 0: ['Sunny', 'clear'], 1: ['Mostly sunny', 'clear'], 2: ['Partly cloudy', 'pcloud'], 3: ['Cloudy', 'cloud'], 45: ['Fog', 'fog'], 48: ['Fog', 'fog'],
+    51: ['Light drizzle', 'rain'], 53: ['Drizzle', 'rain'], 55: ['Drizzle', 'rain'], 61: ['Light rain', 'rain'], 63: ['Rain', 'rain'], 65: ['Heavy rain', 'rain'],
+    71: ['Light snow', 'snow'], 73: ['Snow', 'snow'], 75: ['Heavy snow', 'snow'], 80: ['Showers', 'rain'], 81: ['Showers', 'rain'], 82: ['Heavy showers', 'rain'],
+    85: ['Snow showers', 'snow'], 86: ['Snow showers', 'snow'], 95: ['Thunderstorm', 'storm'], 96: ['Thunderstorm', 'storm'], 99: ['Thunderstorm', 'storm'] };
+  function wicon(kind, day) {
+    var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'wsvg');
+    function add(tag, attrs) { var n = document.createElementNS(NS, tag); Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); }); svg.appendChild(n); return n; }
+    function cloud(c) { add('path', { d: 'M7.2 19h9.3a3.8 3.8 0 0 0 .3-7.58 5.6 5.6 0 0 0-10.78 1.2A3.3 3.3 0 0 0 7.2 19z', fill: c }); }
+    function sun(cx, cy, r) { add('circle', { cx: cx, cy: cy, r: r, fill: '#f6a609' }); }
+    function moon() { add('path', { d: 'M20 14.3A8 8 0 0 1 9.7 4 7.5 7.5 0 1 0 20 14.3z', fill: '#cbd5e1' }); }
+    function lines(color, pts) { pts.forEach(function (p) { add('line', { x1: p[0], y1: p[1], x2: p[2], y2: p[3], stroke: color, 'stroke-width': 2.2, 'stroke-linecap': 'round' }); }); }
+    if (kind === 'clear') { if (day) sun(12, 12, 5.5); else moon(); }
+    else if (kind === 'pcloud') { if (day) sun(8.5, 8.5, 3.6); else add('path', { d: 'M11 5.5A4.4 4.4 0 0 1 6.4 3 3.9 3.9 0 1 0 11 8z', fill: '#cbd5e1' }); cloud('#9aa7b4'); }
+    else if (kind === 'fog') { cloud('#9aa7b4'); lines('#9aa7b4', [[6, 21, 18, 21]]); }
+    else if (kind === 'rain') { cloud('#8b98a6'); lines('#4ea8de', [[9, 19.8, 8, 22.4], [13, 19.8, 12, 22.4], [17, 19.8, 16, 22.4]]); }
+    else if (kind === 'snow') { cloud('#8b98a6'); [9, 13, 17].forEach(function (x) { add('circle', { cx: x, cy: 21.2, r: 1.2, fill: '#bae6fd' }); }); }
+    else if (kind === 'storm') { cloud('#8b98a6'); add('path', { d: 'M13 18l-3 4 .8-3H8l3-4-.8 3z', fill: '#f6a609' }); }
+    else cloud('#9aa7b4');
+    return svg;
+  }
+  function hourLabel(iso) { var h = parseInt(iso.substr(11, 2), 10); if (cfg.display.clock24) return h + ':00'; return ((h % 12) || 12) + ' ' + (h < 12 ? 'am' : 'pm'); }
+
+  function renderWeather(node) {
+    node = node || document.querySelector('.slide.weather');
+    if (!node) return;
+    node.textContent = '';
+    var w = weatherData;
+    if (!w || !w.current) { node.appendChild(el('div', 'w-err', w === false ? 'Weather unavailable' : 'Loading weather')); return; }
+    var c = w.current, H = w.hourly, ci = WMAP[c.weather_code] || ['Cloudy', 'cloud'];
+    var top = el('div', 'w-now'), ico = el('div', 'w-ico');
+    ico.appendChild(wicon(ci[1], c.is_day)); top.appendChild(ico);
+    top.appendChild(el('div', 'w-temp', Math.round(c.temperature_2m) + '°'));
+    node.appendChild(top);
+    node.appendChild(el('div', 'w-desc', ci[0]));
+    node.appendChild(el('div', 'w-sub', 'Feels ' + Math.round(c.apparent_temperature) + '° · wind ' + Math.round(c.wind_speed_10m) + ' km/h'));
+    var hours = el('div', 'w-hours');
+    var idx = H.time.findIndex(function (t) { return t.substr(0, 13) === c.time.substr(0, 13); });
+    if (idx < 0) idx = 0;
+    for (var j = 1; j <= 4 && idx + j < H.time.length; j++) {
+      var i = idx + j, k = (WMAP[H.weather_code[i]] || ['', 'cloud'])[1];
+      var hr = el('div', 'w-hr');
+      hr.appendChild(el('div', 'h', hourLabel(H.time[i])));
+      var ic = el('div', 'i'); ic.appendChild(wicon(k, H.is_day ? H.is_day[i] : 1)); hr.appendChild(ic);
+      hr.appendChild(el('div', 't', Math.round(H.temperature_2m[i]) + '°'));
+      var pp = H.precipitation_probability ? H.precipitation_probability[i] : null;
+      hr.appendChild(el('div', 'p', pp != null && pp >= 5 ? pp + '%' : ''));
+      hours.appendChild(hr);
+    }
+    node.appendChild(hours);
+  }
+
+  function loadWeather(force) {
+    if (!cfg.display.showWeather || covered) return;
+    if (!force && Date.now() - weatherAt < 15 * 60000) return;
+    weatherAt = Date.now();
+    var L = cfg.location;
+    var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(L.lat) + '&longitude=' + encodeURIComponent(L.lon) +
+      '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day' +
+      '&timezone=' + encodeURIComponent(L.tz) + '&forecast_days=2&wind_speed_unit=kmh';
+    fetch(url).then(function (r) { return r.json(); }).then(function (j) { weatherData = j; renderWeather(); })
+      .catch(function () { if (!weatherData) { weatherData = false; renderWeather(); } });
+  }
+
+  /* ---------- main loop ---------- */
+  var gregFmt = {};
+  function tick() {
+    var now = new Date(), tz = cfg.location.tz, p = M.zoneParts(now, tz);
+    var mk = p.y + '-' + p.m + '-' + p.d + ' ' + p.h + ':' + p.mi;
+    var st;
+    try {
+      if (mk !== minuteKey) {
+        minuteKey = mk;
+        sched = M.schedule(cfg, now);
+        var dk = p.y + '-' + p.m + '-' + p.d;
+        if (dk !== dayKey) { dayKey = dk; buildSlides(false); }
+      }
+      st = overlayState(now);
+      renderOverlay(st, now);
+      if (st && st.kind === 'night') return; // nothing else to draw
+      var minuteChanged = $('rows').dataset.mk !== mk;
+      if (minuteChanged) { $('rows').dataset.mk = mk; renderTable(now); loadWeather(false); }
+      var dark = cfg.display.theme === 'dark' || (cfg.display.theme === 'auto' && (now < sched.sunrise || now >= sched.sunset));
+      document.body.classList.toggle('dark', dark);
+      var t = M.fmtTime(now, cfg), clock = $('clock'), m = /^(\d+:\d+)\s?(AM|PM)?$/.exec(t);
+      clock.textContent = m ? m[1] : t;
+      if (cfg.display.showSeconds) clock.appendChild(el('span', 'sec', String(p.s).padStart(2, '0')));
+      if (m && m[2]) clock.appendChild(el('span', 'ap', m[2]));
+      var gf = gregFmt[tz] || (gregFmt[tz] = new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
+      $('greg').textContent = gf.format(now);
+      var maghrib = sched.rows[3].start;
+      $('hijri').textContent = M.hijri(now, cfg, maghrib && now >= maghrib);
+      $('loc').textContent = cfg.location.name || '';
+      renderNext(now);
+      // daily refresh at 03:05 picks up new versions of this page
+      if (p.h === 3 && p.mi === 5 && p.s === 0 && !st) location.reload();
+    } catch (e) {
+      if (window.console) console.error(e);
+    }
+  }
+
+  function loop() {
+    tick();
+    var covered2 = covered && !$('ovNight').hidden;
+    // once a minute at night, every second otherwise
+    var n = new Date(), wait = covered2 ? (60 - n.getSeconds()) * 1000 - n.getMilliseconds() + 30 : 1000 - n.getMilliseconds() + 5;
+    setTimeout(loop, wait);
+  }
+
+  reloadConfig().then(function () { applyConfig(); loop(); loadWeather(true); });
+  setInterval(function () { reloadConfig(); }, 60000);
+  if ('wakeLock' in navigator) {
+    var wl = function () { navigator.wakeLock.request('screen').catch(function () { }); };
+    wl(); document.addEventListener('visibilitychange', wl);
+  }
+})();

@@ -1,0 +1,17 @@
+name: pages
+# Publishes the display and admin pages as a static site so anyone can try it
+# with no install: settings are then kept in that browser only.
+on:
+  push:
+    branches: [main]
+permissions: { contents: read, pages: write, id-token: write }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: { name: github-pages }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp web/index-static.html web/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: web }
+      - uses: actions/deploy-pages@v4

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Shows the display full screen at boot on Raspberry Pi OS, Ubuntu or Debian.
+# Usage: sudo bash kiosk-linux.sh <user> [display URL]
+set -euo pipefail
+KUSER="${1:-pi}"; URL="${2:-http://localhost:8080/display/}"
+[ "$(id -u)" -eq 0 ] || { echo "Please run with sudo"; exit 1; }
+KHOME="$(getent passwd "$KUSER" | cut -d: -f6)"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y --no-install-recommends xserver-xorg xinit x11-xserver-utils openbox unclutter
+apt-get install -y chromium-browser || apt-get install -y chromium
+BROWSER="$(command -v chromium-browser || command -v chromium)"
+mkdir -p /etc/systemd/system/getty@tty1.service.d
+printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin %s --noclear %%I $TERM\n' "$KUSER" > /etc/systemd/system/getty@tty1.service.d/autologin.conf
+grep -q salah-kiosk "$KHOME/.bash_profile" 2>/dev/null || cat >> "$KHOME/.bash_profile" <<'P'
+# salah-kiosk: start the screen on the physical display only
+if [ -z "${DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then exec startx; fi
+P
+cat > "$KHOME/.xinitrc" <<X
+#!/bin/sh
+xset s off; xset s noblank; xset -dpms
+unclutter -idle 0.5 -root &
+openbox &
+while true; do
+  $BROWSER --kiosk --incognito --noerrdialogs --disable-infobars --no-first-run --check-for-update-interval=31536000 "$URL"
+  sleep 3
+done
+X
+chown "$KUSER":"$KUSER" "$KHOME/.xinitrc" "$KHOME/.bash_profile"
+systemctl daemon-reload
+echo "Kiosk ready. Reboot to start: sudo reboot"

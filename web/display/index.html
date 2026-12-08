@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Prayer Times</title>
+<link rel="stylesheet" href="display.css">
+</head>
+<body class="mode-home">
+<div id="app">
+  <header class="top">
+    <div class="brand">
+      <img id="logo" alt="" hidden>
+      <div>
+        <div class="site" id="site"></div>
+        <div class="clock" id="clock">--:--</div>
+      </div>
+    </div>
+    <div class="dates">
+      <div class="g" id="greg"></div>
+      <div class="h" id="hijri"></div>
+      <div class="loc" id="loc"></div>
+    </div>
+  </header>
+
+  <section class="next" id="next">
+    <div class="nx-left">
+      <div class="lbl" id="nextLbl">Next prayer</div>
+      <div class="nm" id="nextNm">--</div>
+    </div>
+    <div class="cd" id="nextCd">--:--</div>
+    <div class="nx-right" id="nextRight"></div>
+  </section>
+
+  <main class="main" id="main">
+    <div class="table" id="table">
+      <div class="hd" id="tableHead"></div>
+      <div class="rows" id="rows"></div>
+    </div>
+    <aside class="panel" id="panel"></aside>
+  </main>
+
+  <footer class="foot">
+    <div class="ticker" id="ticker" hidden><span id="tickerText"></span></div>
+    <div class="info" id="info"><span id="footLeft"></span><span id="footRight"></span></div>
+  </footer>
+</div>
+
+<div class="overlay silence" id="ovSilence" hidden>
+  <div class="ov-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+  </div>
+  <div class="ov-title">Please switch off your phone</div>
+  <div class="ov-sub" id="ovSilenceSub"></div>
+</div>
+<div class="overlay salah" id="ovSalah" hidden>
+  <div class="ov-title" id="ovSalahTitle">Salah in progress</div>
+  <div class="ov-clock" id="ovSalahClock"></div>
+</div>
+<div class="overlay night" id="ovNight" hidden>
+  <div class="night-time" id="nightTime"></div>
+</div>
+<div class="hint" id="hint" hidden>Open <b>/admin</b> on this device or your phone to set your location</div>
+
+<script src="../vendor/adhan.umd.min.js"></script>
+<script src="../shared/core.js"></script>
+<script src="display.js"></script>
+</body>
+</html>

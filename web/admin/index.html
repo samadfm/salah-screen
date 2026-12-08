@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Salah Screen admin</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<header class="bar">
+  <div class="title">Salah Screen <span id="ver"></span></div>
+  <div class="actions">
+    <a href="../display/" target="_blank" rel="noopener" class="btn ghost">Open display</a>
+    <button id="logoutBtn" class="btn ghost" hidden>Log out</button>
+  </div>
+</header>
+
+<div id="banner" class="banner" hidden></div>
+
+<!-- first run and login -->
+<section id="authView" class="card narrow" hidden>
+  <h1 id="authTitle">Log in</h1>
+  <p id="authHelp" class="help"></p>
+  <form id="authForm">
+    <label id="codeRow" hidden>Setup code <input id="setupCode" inputmode="numeric" autocomplete="one-time-code"></label>
+    <label id="pwRow">Password <input id="pw" type="password" autocomplete="current-password"></label>
+    <label id="pw2Row" hidden>Repeat password <input id="pw2" type="password" autocomplete="new-password"></label>
+    <button class="btn" type="submit" id="authBtn">Log in</button>
+    <p id="authErr" class="err"></p>
+  </form>
+</section>
+
+<!-- settings -->
+<div id="appView" hidden>
+  <nav class="tabs" id="tabs">
+    <button data-tab="general" class="on">General</button>
+    <button data-tab="location">Location</button>
+    <button data-tab="times">Prayer times</button>
+    <button data-tab="iqamah">Iqamah and Jumu'ah</button>
+    <button data-tab="display">Screen</button>
+    <button data-tab="slides">Slides</button>
+    <button data-tab="security">Backup and security</button>
+  </nav>
+
+  <section class="card tab" data-tab="general">
+    <h2>General</h2>
+    <label>Name shown on the screen <input data-path="site.name" maxlength="80"></label>
+    <label>Mode
+      <select data-path="site.mode"><option value="home">Home</option><option value="masjid">Masjid</option></select>
+    </label>
+    <p class="help">Home shows when each prayer starts and ends. Masjid shows Adhan and Iqamah times, Jumu'ah, phone silence reminders and slides. You can mix both on the Screen tab.</p>
+    <button class="btn ghost" id="presetBtn" type="button">Apply recommended settings for this mode</button>
+    <h3>Logo</h3>
+    <div class="logo-row"><img id="logoPreview" alt="" hidden><input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/gif"><button class="btn ghost" type="button" id="logoClear">Remove logo</button></div>
+    <h3>Look</h3>
+    <div class="grid2">
+      <label>Theme <select data-path="display.theme"><option value="auto">Light by day, dark at night</option><option value="light">Always light</option><option value="dark">Always dark</option></select></label>
+      <label>Accent colour <input type="color" data-path="display.accent"></label>
+      <label class="chk"><input type="checkbox" data-path="display.clock24"> 24 hour clock</label>
+      <label class="chk"><input type="checkbox" data-path="display.showSeconds"> Show seconds</label>
+    </div>
+  </section>
+
+  <section class="card tab" data-tab="location" hidden>
+    <h2>Location</h2>
+    <label>Search for your city <input id="citySearch" placeholder="For example Auckland, Birmingham, Lahore"></label>
+    <div id="cityResults" class="results"></div>
+    <div class="grid2">
+      <label>Place name on screen <input data-path="location.name" maxlength="80"></label>
+      <label>Time zone <input data-path="location.tz" list="tzList" placeholder="Pacific/Auckland"></label>
+      <label>Latitude <input type="number" step="0.0001" data-path="location.lat"></label>
+      <label>Longitude <input type="number" step="0.0001" data-path="location.lon"></label>
+    </div>
+    <datalist id="tzList"></datalist>
+    <p class="help">City search uses the free Open-Meteo service from your browser. Prayer times are calculated on the screen itself and keep working without internet.</p>
+  </section>
+
+  <section class="card tab" data-tab="times" hidden>
+    <h2>Prayer times</h2>
+    <div class="grid2">
+      <label>Calculation method <select data-path="calc.method">
+        <option value="MuslimWorldLeague">Muslim World League</option>
+        <option value="NorthAmerica">ISNA, North America</option>
+        <option value="Egyptian">Egyptian General Authority</option>
+        <option value="Karachi">Univ. of Islamic Sciences, Karachi</option>
+        <option value="UmmAlQura">Umm al-Qura, Makkah</option>
+        <option value="Dubai">Dubai</option>
+        <option value="Qatar">Qatar</option>
+        <option value="Kuwait">Kuwait</option>
+        <option value="Singapore">Singapore, Malaysia, Indonesia</option>
+        <option value="Turkey">Diyanet, Turkey</option>
+        <option value="Tehran">Tehran</option>
+        <option value="MoonsightingCommittee">Moonsighting Committee</option>
+      </select></label>
+      <label>Asr <select data-path="calc.madhab"><option value="shafi">Standard (Shafi'i, Maliki, Hanbali)</option><option value="hanafi">Hanafi</option></select></label>
+      <label>High latitude rule <select data-path="calc.highLat"><option value="auto">Automatic</option><option value="MiddleOfTheNight">Middle of the night</option><option value="SeventhOfTheNight">One seventh of the night</option><option value="TwilightAngle">Twilight angle</option></select></label>
+      <label>Isha ends <select data-path="calc.ishaEnds"><option value="midnight">Middle of the night</option><option value="fajr">At Fajr</option></select></label>
+      <label>Hijri date correction (days) <input type="number" min="-3" max="3" data-path="calc.hijriOffset"></label>
+    </div>
+    <h3>Minute corrections</h3>
+    <p class="help">Add or remove minutes to match your local timetable, for example 2 or -1.</p>
+    <div class="grid3" id="adjustGrid"></div>
+    <h3>Fixed timetable</h3>
+    <label class="chk"><input type="checkbox" data-path="timetable.use"> Use our own timetable instead of calculation (for days listed below)</label>
+    <p class="help">One line per day: date, Fajr, Sunrise, Dhuhr, Asr, Maghrib, Isha, and optionally the 5 Iqamah times. The date can be 2026-12-09 for one year or 12-09 for every year. Example:<br><code>12-09, 04:04, 05:55, 13:14, 17:05, 20:32, 22:15, 04:30, 13:30, 17:20, 20:37, 22:30</code></p>
+    <textarea data-path="timetable.csv" rows="6" spellcheck="false"></textarea>
+    <h3>Today with these settings</h3>
+    <div id="preview" class="preview"></div>
+  </section>
+
+  <section class="card tab" data-tab="iqamah" hidden>
+    <h2>Iqamah</h2>
+    <p class="help">Choose minutes after the Adhan, or a fixed clock time such as 13:30.</p>
+    <div id="iqamahGrid" class="iq-grid"></div>
+    <label>Round Iqamah up to the next <select data-path="iqamah.roundTo"><option value="0">no rounding</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select></label>
+    <h2>Jumu'ah</h2>
+    <label>Jumu'ah times, separated by commas <input id="jumuahTimes" placeholder="13:15, 14:15"></label>
+    <h2>Phone silence and Salah screen</h2>
+    <label class="chk"><input type="checkbox" data-path="alerts.silencePhone"> Show reminders on the screen</label>
+    <div class="grid3">
+      <label>Show phone reminder this many minutes before Iqamah <input type="number" min="0" max="15" data-path="alerts.silenceBeforeMin"></label>
+      <label>Dark screen during Salah (minutes) <input type="number" min="0" max="60" data-path="alerts.blackoutMin"></label>
+      <label>Dark screen during Jumu'ah (minutes) <input type="number" min="0" max="120" data-path="alerts.jumuahBlackoutMin"></label>
+    </div>
+  </section>
+
+  <section class="card tab" data-tab="display" hidden>
+    <h2>What the screen shows</h2>
+    <label class="chk"><input type="checkbox" data-path="display.showStartEnd"> Start and end time of each prayer</label>
+    <label class="chk"><input type="checkbox" data-path="display.showIqamah"> Adhan and Iqamah times</label>
+    <label class="chk"><input type="checkbox" data-path="display.showWeather"> Weather</label>
+    <label class="chk"><input type="checkbox" data-path="display.showSlides"> Slides (messages, hadith, posters, donations)</label>
+    <label>Seconds per slide <input type="number" min="5" max="120" data-path="display.slideSeconds"></label>
+    <label>Scrolling message at the bottom (leave empty for none) <input data-path="display.ticker" maxlength="400"></label>
+    <h3>Prayer names</h3>
+    <p class="help">Write them in any language, for example فجر or Fajr.</p>
+    <div class="grid3" id="namesGrid"></div>
+    <h3>Night clock</h3>
+    <label class="chk"><input type="checkbox" data-path="night.enabled"> At night show only a dim clock on a black screen</label>
+    <div class="grid2">
+      <label>From <input type="time" data-path="night.start"></label>
+      <label>Until <input type="time" data-path="night.end"></label>
+    </div>
+  </section>
+
+  <section class="card tab" data-tab="slides" hidden>
+    <h2>Slides</h2>
+    <p class="help">Slides rotate in the right hand panel. Use them for Quran verses and hadith with their reference, announcements, events, Zakat and donation details with a QR code image, or posters such as Hajj and Umrah packages. Each slide can run on chosen days and dates only.</p>
+    <div class="row-btns"><button class="btn" type="button" id="addText">Add text slide</button><button class="btn" type="button" id="addImage">Add image slide</button></div>
+    <div id="slideList"></div>
+  </section>
+
+  <section class="card tab" data-tab="security" hidden>
+    <h2>Backup</h2>
+    <div class="row-btns"><button class="btn ghost" type="button" id="exportBtn">Download settings</button><label class="btn ghost file">Restore settings <input type="file" id="importFile" accept="application/json"></label></div>
+    <div id="pwSection">
+      <h2>Change password</h2>
+      <div class="grid2">
+        <label>Current password <input type="password" id="curPw" autocomplete="current-password"></label>
+        <label>New password (10 or more characters) <input type="password" id="newPw" autocomplete="new-password"></label>
+      </div>
+      <button class="btn" type="button" id="pwBtn">Change password</button>
+      <p class="help">Forgot it? On the device that runs the server, run <code>salah-screen -reset-password</code> and restart it.</p>
+    </div>
+  </section>
+
+  <div class="savebar"><span id="saveMsg"></span><button class="btn" id="saveBtn" type="button">Save</button></div>
+</div>
+
+<template id="slideTpl">
+  <div class="slide-card">
+    <div class="slide-head"><b class="s-kind"></b>
+      <span class="spacer"></span>
+      <label class="chk"><input type="checkbox" class="s-enabled"> On</label>
+      <button type="button" class="btn ghost s-up" title="Move up">Up</button>
+      <button type="button" class="btn ghost s-down" title="Move down">Down</button>
+      <button type="button" class="btn ghost s-del">Delete</button>
+    </div>
+    <label>Title <input class="s-title" maxlength="120"></label>
+    <label class="only-text">Text <textarea class="s-body" rows="4" maxlength="1200"></textarea></label>
+    <label class="only-text">Reference or source <input class="s-source" maxlength="200" placeholder="For example Sahih al-Bukhari 1"></label>
+    <div class="only-image"><img class="s-img" alt=""><input type="file" class="s-file" accept="image/png,image/jpeg,image/webp,image/gif"></div>
+    <div class="days"></div>
+    <div class="grid3">
+      <label>From date <input type="date" class="s-from"></label>
+      <label>Until date <input type="date" class="s-to"></label>
+      <label>Seconds <input type="number" class="s-dur" min="5" max="300" placeholder="default"></label>
+    </div>
+  </div>
+</template>
+
+<script src="../vendor/adhan.umd.min.js"></script>
+<script src="../shared/core.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

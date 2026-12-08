@@ -1,0 +1,171 @@
+<div align="center">
+
+# Salah Screen
+
+**A free, open source prayer time screen for your home or your masjid.**
+Turn any TV, monitor or tablet into a beautiful prayer display in a few minutes.
+Runs on a Raspberry Pi, an old PC, Windows, macOS, Linux or Android. No subscription, no account, no tracking.
+
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+![Runs on](https://img.shields.io/badge/runs%20on-Raspberry%20Pi%20%7C%20Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-0b7a5a)
+![Offline](https://img.shields.io/badge/works-offline-0b7a5a)
+
+<img src="docs/screenshots/masjid.png" alt="Salah Screen in masjid mode showing Adhan and Iqamah times, Jumu'ah, weather and a scrolling message" width="900">
+
+</div>
+
+## Why
+
+Masjid display boxes usually cost money every month, need an account in someone else's cloud, and stop working when the internet drops. Many families also want the same screen at home, with when each prayer starts and ends.
+
+Salah Screen is one small program that you own. It calculates prayer times on the screen itself, so it keeps working without internet, and you manage everything from your phone.
+
+## Features
+
+| For homes | For masjids |
+|---|---|
+| Large clock with Gregorian and Hijri dates | Adhan and Iqamah times, as minutes after Adhan or fixed times |
+| When each prayer **starts and ends** | Jumu'ah with more than one khutbah time |
+| Next prayer with a live countdown | Full screen **Please switch off your phone** reminder before Iqamah |
+| Weather now and for the next 4 hours | Dark screen during Salah and Jumu'ah |
+| Light by day, dark after Maghrib | Rotating slides: hadith, Quran verses, announcements, events |
+| Dim **night clock** that saves power | Donation and Zakat slides with your QR code, Hajj and Umrah posters |
+| Works on any TV, tablet or old monitor | Scrolling message bar, masjid name and logo |
+
+Mix them as you like: a home can show Iqamah times, and a masjid can show start and end times.
+
+**Accurate prayer times anywhere in the world.** Built on the well tested [adhan-js](https://github.com/batoulapps/adhan-js) library with 12 calculation methods (Muslim World League, ISNA, Egypt, Karachi, Umm al-Qura, Dubai, Qatar, Kuwait, Singapore, Turkey, Tehran, Moonsighting Committee), standard or Hanafi Asr, high latitude rules for places like the UK and Canada, minute corrections and Hijri date correction. A masjid can also paste its own yearly timetable, including Iqamah times for each day.
+
+## Screenshots
+
+| Home, daytime | Home, after Maghrib |
+|---|---|
+| ![Home mode during the day](docs/screenshots/home-day.png) | ![Home mode in the evening with dark theme](docs/screenshots/home-evening.png) |
+
+| Masjid slides | Phone reminder before Iqamah |
+|---|---|
+| ![Masjid mode with a hadith slide](docs/screenshots/masjid-slide.png) | ![Please switch off your phone reminder](docs/screenshots/phone-reminder.png) |
+
+| Night clock | Settings from your phone | Portrait screens |
+|---|---|---|
+| ![Dim night clock](docs/screenshots/night-clock.png) | ![Admin console on a phone](docs/screenshots/admin-phone.png) | ![Portrait layout](docs/screenshots/portrait.png) |
+
+## Install
+
+Pick the device that will run Salah Screen. Any screen on the same network can then show the display, and any phone can manage it.
+
+### Raspberry Pi, Ubuntu or Debian (one command)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/samadfm/salah-screen/main/install/install-linux.sh | sudo bash
+```
+
+To also show the screen full screen on the same device every time it starts (perfect for a Raspberry Pi behind a TV):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/samadfm/salah-screen/main/install/install-linux.sh | sudo bash -s -- --kiosk
+```
+
+The installer prints your display link, your admin link and a 6 digit setup code.
+
+### Docker
+
+```bash
+docker run -d --name salah -p 8080:8080 -v salah:/data --restart unless-stopped ghcr.io/samadfm/salah-screen
+docker logs salah        # shows the setup code
+```
+
+### Windows
+
+1. Download `salah-screen-windows-amd64.exe` from [Releases](https://github.com/samadfm/salah-screen/releases) and [`install/windows-kiosk.bat`](install/windows-kiosk.bat) into the same folder.
+2. Double click `windows-kiosk.bat`. It starts the server and opens the display full screen in Microsoft Edge.
+3. To start automatically, press `Win + R`, type `shell:startup` and put a shortcut to the .bat file there.
+
+### Android TV box, smart TV or tablet
+
+* **As a screen:** open `http://<server-ip>:8080/display/` in the browser, or in any kiosk browser app so it opens on boot.
+* **As the server too:** install [Termux](https://termux.dev), download `salah-screen-android-arm64`, run it, then open `http://localhost:8080/display/`.
+
+### macOS
+
+Download `salah-screen-macos-arm64` (Apple silicon) or `salah-screen-macos-amd64` (Intel) from Releases, then run it in Terminal.
+
+## First setup (2 minutes)
+
+1. On your phone, open `http://<device-ip>:8080/admin/` (the installer shows the link).
+2. Enter the 6 digit setup code and choose a password.
+3. Search for your city. Location and time zone fill in automatically.
+4. Choose **Home** or **Masjid**, press *Apply recommended settings*, then **Save**.
+
+Every screen picks up the change within 1 minute.
+
+## How it works
+
+```
+ Phone or laptop ──── /admin ────┐
+                                 ▼
+                      ┌──────────────────────┐
+                      │  Salah Screen server │   one small program, about 8 MB
+                      │  settings and images │   Pi, PC, Windows, Mac, Android
+                      └──────────┬───────────┘
+                                 │ /display
+            ┌────────────────────┼────────────────────┐
+            ▼                    ▼                    ▼
+      TV in the hall      Screen at the door     Tablet at home
+   (prayer times are calculated on each screen, so they keep running offline)
+```
+
+* Written in Go with no outside dependencies. The display and console are plain HTML and JavaScript.
+* Settings live in one `config.json` file. Back up and restore from the console.
+* Weather comes from [Open-Meteo](https://open-meteo.com), free with no API key.
+
+## Security
+
+Built to be safe on a shared network such as a masjid office or a house with tenants.
+
+* No default password. Creating the admin needs the setup code that only the installer sees.
+* Passwords stored as PBKDF2 SHA-256 hashes with 600,000 rounds. Repeated wrong passwords lock that address out, with longer waits each time.
+* HttpOnly, SameSite Strict session cookies. Every change also needs a custom header and a matching Origin, so other websites cannot change your screen.
+* Strict Content Security Policy, no inline scripts, and all text you enter is shown as plain text.
+* Uploads accept only PNG, JPG, WEBP and GIF images up to 8 MB, checked by their content and saved under random names.
+* Runs as an unprivileged user with a hardened systemd service, or as a non root Docker container.
+* No analytics and no accounts. Nothing leaves your network except the weather and city search requests made by the browser.
+
+Keep it on your local network. If you need to reach it from outside, use a VPN such as WireGuard or Tailscale instead of opening a port on your router. Forgot the password? Run `salah-screen -reset-password` and restart.
+
+## Content and copyright
+
+Salah Screen ships no Quran translations or hadith collections, because most translations are copyrighted. Add your own text with its reference, and only use translations you are allowed to show.
+
+## Build from source
+
+```bash
+git clone https://github.com/samadfm/salah-screen
+cd salah-screen
+go build -o salah-screen .        # Go 1.24 or newer
+./salah-screen -listen :8080 -data ./data
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-listen` | `:8080` | Address and port to serve on |
+| `-data` | `./data` | Folder for settings and images |
+| `-reset-password` | | Remove the admin password so a new one can be set |
+| `-version` | | Print the version |
+
+## Roadmap
+
+* Arabic, Urdu, Turkish, Malay and other interface languages with right to left layout
+* Several screens per masjid (men, women, entrance) with their own slides
+* Adhan audio, Ramadan Suhoor and Iftar countdowns, Eid prayer times
+* Android TV app and a ready to flash Raspberry Pi image
+
+Ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Help spread it
+
+If this helps your family or your masjid, please **star the repo** and share it with your masjid committee, your local Islamic centre and your community groups. Every masjid that uses it saves money that can go to the community instead.
+
+## License
+
+[GNU AGPL v3](LICENSE). Free to use, change and share. If you run a changed version for others over a network, you must share your changes under the same license, so it stays free for every masjid. Prayer calculation by [adhan-js](https://github.com/batoulapps/adhan-js) (MIT).

@@ -1,0 +1,14 @@
+[Unit]
+Description=Salah Screen prayer time display
+After=network-online.target
+[Service]
+User=salah
+ExecStart=/opt/salah-screen/salah-screen -data /var/lib/salah-screen -listen :8080
+Restart=always
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/salah-screen
+PrivateTmp=true
+[Install]
+WantedBy=multi-user.target
