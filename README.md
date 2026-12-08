@@ -10,6 +10,8 @@ Runs on a Raspberry Pi, an old PC, Windows, macOS, Linux or Android. No subscrip
 ![Runs on](https://img.shields.io/badge/runs%20on-Raspberry%20Pi%20%7C%20Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-0b7a5a)
 ![Offline](https://img.shields.io/badge/works-offline-0b7a5a)
 
+**[Not technical? Start with the step by step beginner's guide](docs/beginners-guide.md)**  ·  [Screenshots](#screenshots)  ·  [Install](#install)
+
 <img src="docs/screenshots/masjid.png" alt="Salah Screen in masjid mode showing Adhan and Iqamah times, Jumu'ah, weather and a scrolling message" width="900">
 
 </div>
@@ -51,6 +53,8 @@ Mix them as you like: a home can show Iqamah times, and a masjid can show start 
 | ![Dim night clock](docs/screenshots/night-clock.png) | ![Admin console on a phone](docs/screenshots/admin-phone.png) | ![Portrait layout](docs/screenshots/portrait.png) |
 
 ## Install
+
+> **New to this?** The [beginner's guide](docs/beginners-guide.md) walks you through every click for a Windows PC, a Raspberry Pi or an Android TV, with no technical knowledge needed.
 
 Pick the device that will run Salah Screen. Any screen on the same network can then show the display, and any phone can manage it.
 
