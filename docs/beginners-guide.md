@@ -14,11 +14,11 @@ The **server** is the device that runs Salah Screen and keeps the settings. The 
 
 ## Option A: Windows PC or mini PC
 
-### Step 1. Download 2 files
-1. Open the [latest release page](https://github.com/samadfm/salah-screen/releases/latest).
-2. Under **Assets**, click `salah-screen-windows-amd64.exe` to download it.
-3. Open [windows-kiosk.bat](https://raw.githubusercontent.com/samadfm/salah-screen/main/install/windows-kiosk.bat), right click the page, choose **Save as**, and save it as `windows-kiosk.bat`.
-4. Make a new folder, for example `C:\SalahScreen`, and move both files into it.
+### Step 1. Download 1 file
+1. Make a new folder, for example `C:\SalahScreen`.
+2. Open [windows-kiosk.bat](https://raw.githubusercontent.com/samadfm/salah-screen/main/install/windows-kiosk.bat), right click the page, choose **Save as**, and save it as `windows-kiosk.bat` in that folder.
+
+That is the only file you need. The first time it runs, it downloads Salah Screen by itself, and every time after that it installs updates automatically.
 
 ### Step 2. Start it
 1. Double click `windows-kiosk.bat`.
@@ -132,6 +132,9 @@ Only for the weather and the city search. Prayer times are calculated on the scr
 
 **I forgot the admin password.**
 On the server run `salah-screen -reset-password` (Windows: open Command Prompt in the folder and run `salah-screen-windows-amd64.exe -reset-password`), restart it, and use the new setup code.
+
+**How do I update it?**
+You do not need to. Raspberry Pi and Linux installs check for updates every day, and on Windows every start of `windows-kiosk.bat` installs the newest version. Every download is checked against its published checksum before it is used.
 
 **Is it really free?**
 Yes. No subscription and no account. The code is open source under the AGPL v3 license, so it stays free for everyone.

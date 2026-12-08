@@ -15,7 +15,8 @@
 
   /* ---------- start: server or this browser only ---------- */
   fetch('../api/status', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (s) {
-    serverMode = true; $('ver').textContent = 'v' + s.version;
+    serverMode = true; $('ver').textContent = s.version;
+    checkUpdate(s.version);
     if (s.needSetup) showAuth('setup'); else if (!s.loggedIn) showAuth('login'); else start();
   }).catch(function () {
     serverMode = false;
@@ -24,6 +25,16 @@
     $('pwSection').hidden = true;
     start();
   });
+
+  // Tell the admin when a newer release exists. Linux, Raspberry Pi and Windows installs update themselves daily.
+  function checkUpdate(cur) {
+    if (!/^v\d/.test(cur)) return;
+    fetch('https://api.github.com/repos/samadfm/salah-screen/releases/latest').then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.tag_name || j.tag_name === cur) return;
+      var b = $('banner'); b.hidden = false;
+      b.textContent = 'Version ' + j.tag_name + ' is available (you have ' + cur + '). Raspberry Pi, Linux and Windows installs update themselves within a day. Docker: run docker pull ghcr.io/samadfm/salah-screen and restart the container.';
+    }).catch(function () { });
+  }
 
   function showAuth(kind) {
     $('authView').hidden = false; $('appView').hidden = true;

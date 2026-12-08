@@ -33,7 +33,7 @@ import (
 
 const appName = "Salah Screen"
 
-var version = "0.1.0" // set at build time with -ldflags "-X main.version=..."
+var version = "dev" // set at build time with -ldflags "-X main.version=v1.2.3"
 
 //go:embed web
 var webFS embed.FS
@@ -55,6 +55,7 @@ type server struct {
 	sessions  map[string]time.Time
 	failMu    sync.Mutex
 	fails     map[string]*failInfo
+	setupMu   sync.Mutex
 	setupCode string
 }
 
@@ -98,7 +99,16 @@ func main() {
 
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(webFS, "web")
-	static := http.FileServer(http.FS(sub))
+	files := http.FileServer(http.FS(sub))
+	// serve files only, never folder listings
+	static := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if strings.HasSuffix(p, "/") && p != "/display/" && p != "/admin/" {
+			http.NotFound(w, r)
+			return
+		}
+		files.ServeHTTP(w, r)
+	})
 	mux.Handle("GET /", http.RedirectHandler("/display/", http.StatusFound))
 	mux.Handle("GET /display/", static)
 	mux.Handle("GET /admin/", static)
@@ -149,7 +159,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		"script-src 'self'",
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data:",
-		"connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com",
+		"connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.github.com",
 		"frame-ancestors 'none'",
 		"base-uri 'none'",
 		"form-action 'self'",
@@ -249,7 +259,11 @@ func (s *server) hasPassword() bool {
 	return err == nil
 }
 
+var hashSlots = make(chan struct{}, 2)
+
 func hashPassword(pw string, salt []byte, iter int) ([]byte, error) {
+	hashSlots <- struct{}{}
+	defer func() { <-hashSlots }()
 	return pbkdf2.Key(sha256.New, pw, salt, iter, 32)
 }
 
@@ -327,7 +341,13 @@ func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The setup code is shown in the server log, so only the person who installed it can claim the admin.
-	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(c.SetupCode)), []byte(s.setupCode)) != 1 {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	if s.hasPassword() {
+		httpError(w, http.StatusConflict, "already set up, please log in")
+		return
+	}
+	if s.setupCode == "" || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(c.SetupCode)), []byte(s.setupCode)) != 1 {
 		s.recordFail(ip)
 		httpError(w, http.StatusForbidden, "wrong setup code, check the server log or data/setup-code.txt")
 		return
@@ -357,7 +377,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := readCreds(r)
-	if err != nil || !s.checkPassword(c.Password) {
+	if err != nil || len(c.Password) > 200 || !s.checkPassword(c.Password) {
 		s.recordFail(ip)
 		httpError(w, http.StatusUnauthorized, "wrong password")
 		return
@@ -368,6 +388,10 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		httpError(w, http.StatusForbidden, "request blocked")
+		return
+	}
 	if c, err := r.Cookie(cookieName); err == nil {
 		s.sessMu.Lock()
 		delete(s.sessions, c.Value)

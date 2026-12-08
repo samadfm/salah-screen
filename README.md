@@ -80,10 +80,12 @@ docker run -d --name salah -p 8080:8080 -v salah:/data --restart unless-stopped 
 docker logs salah        # shows the setup code
 ```
 
+To update a Docker install: `docker pull ghcr.io/samadfm/salah-screen && docker rm -f salah` and run the command above again. Your settings stay in the `salah` volume.
+
 ### Windows
 
-1. Download `salah-screen-windows-amd64.exe` from [Releases](https://github.com/samadfm/salah-screen/releases) and [`install/windows-kiosk.bat`](install/windows-kiosk.bat) into the same folder.
-2. Double click `windows-kiosk.bat`. It starts the server and opens the display full screen in Microsoft Edge.
+1. Make a folder such as `C:\SalahScreen` and save [`windows-kiosk.bat`](https://raw.githubusercontent.com/samadfm/salah-screen/main/install/windows-kiosk.bat) into it (right click, Save as).
+2. Double click `windows-kiosk.bat`. It downloads Salah Screen, checks the file, starts it and opens the display full screen in Microsoft Edge.
 3. To start automatically, press `Win + R`, type `shell:startup` and put a shortcut to the .bat file there.
 
 ### Android TV box, smart TV or tablet
@@ -103,6 +105,14 @@ Download `salah-screen-macos-arm64` (Apple silicon) or `salah-screen-macos-amd64
 4. Choose **Home** or **Masjid**, press *Apply recommended settings*, then **Save**.
 
 Every screen picks up the change within 1 minute.
+
+## Automatic updates
+
+* **Raspberry Pi and Linux:** the installer adds a daily update check. New releases are downloaded, checked against their SHA256 checksum and installed, then the service restarts. To turn it off: `sudo systemctl disable --now salah-screen-update.timer`
+* **Windows:** every time `windows-kiosk.bat` starts, it installs the newest checked release.
+* **Docker:** pull the new image as shown above, or use any container auto update tool you trust.
+* **Screens** reload themselves every night, so they always show the newest design.
+* The admin console shows a notice when a new version is out.
 
 ## How it works
 
@@ -132,6 +142,7 @@ Built to be safe on a shared network such as a masjid office or a house with ten
 * Passwords stored as PBKDF2 SHA-256 hashes with 600,000 rounds. Repeated wrong passwords lock that address out, with longer waits each time.
 * HttpOnly, SameSite Strict session cookies. Every change also needs a custom header and a matching Origin, so other websites cannot change your screen.
 * Strict Content Security Policy, no inline scripts, and all text you enter is shown as plain text.
+* Release files are published with SHA256 checksums, and the installer and updaters refuse any file that does not match.
 * Uploads accept only PNG, JPG, WEBP and GIF images up to 8 MB, checked by their content and saved under random names.
 * Runs as an unprivileged user with a hardened systemd service, or as a non root Docker container.
 * No analytics and no accounts. Nothing leaves your network except the weather and city search requests made by the browser.
