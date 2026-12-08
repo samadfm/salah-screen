@@ -2,6 +2,7 @@ name: pages
 # Publishes the display and admin pages as a static site so anyone can try it
 # with no install: settings are then kept in that browser only.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
 permissions: { contents: read, pages: write, id-token: write }
