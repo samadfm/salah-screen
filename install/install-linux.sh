@@ -69,10 +69,18 @@ curl -fsSL "https://github.com/$REPO/releases/download/$LATEST/$NAME" -o "$TMP/$
 curl -fsSL "https://github.com/$REPO/releases/download/$LATEST/SHA256SUMS.txt" -o "$TMP/SHA256SUMS.txt"
 (cd "$TMP" && grep -E "^[a-fA-F0-9]{64}  ?\\*?$NAME\$" SHA256SUMS.txt | sha256sum -c -) || { echo "Checksum failed, update skipped"; exit 1; }
 chmod 755 "$TMP/$NAME"
-if command -v runuser >/dev/null 2>&1; then
-  runuser -u _salahscreen -- "$TMP/$NAME" -version >/dev/null || { echo "New file does not run, update skipped"; exit 1; }
+SVC_USER=_salahscreen
+if ! id "$SVC_USER" >/dev/null 2>&1; then
+  if id salah >/dev/null 2>&1; then SVC_USER=salah; else SVC_USER=""; fi
+fi
+if [ -n "$SVC_USER" ]; then
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u "$SVC_USER" -- "$TMP/$NAME" -version >/dev/null || { echo "New file does not run, update skipped"; exit 1; }
+  else
+    su -s /bin/sh "$SVC_USER" -c '"$0" -version' "$TMP/$NAME" >/dev/null || { echo "New file does not run, update skipped"; exit 1; }
+  fi
 else
-  su -s /bin/sh _salahscreen -c '"$0" -version' "$TMP/$NAME" >/dev/null || { echo "New file does not run, update skipped"; exit 1; }
+  "$TMP/$NAME" -version >/dev/null || { echo "New file does not run, update skipped"; exit 1; }
 fi
 install -m 755 "$TMP/$NAME" "$BIN.new" && mv -f "$BIN.new" "$BIN"
 systemctl restart salah-screen
@@ -101,7 +109,8 @@ WantedBy=timers.target
 UNIT
 fi
 systemctl daemon-reload
-systemctl enable --now salah-screen
+systemctl enable salah-screen
+systemctl restart salah-screen
 [ -f /etc/systemd/system/salah-screen-update.timer ] && systemctl enable --now salah-screen-update.timer
 sleep 2
 IP=$(hostname -I | awk '{print $1}')
