@@ -11,7 +11,7 @@
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-  function safeImg(u) { return typeof u === 'string' && (/^\/media\/[a-f0-9]{24}\.(png|jpg|webp|gif)$/.test(u) || /^data:image\/(png|jpeg|webp|gif);base64,/.test(u)) ? u : ''; }
+  function safeImg(u) { return M.safeImg(u); }
   function name(k) { return (cfg.display.names && cfg.display.names[k]) || k; }
 
   var METHOD_NAMES = {
@@ -29,7 +29,8 @@
     document.title = cfg.site.name || 'Prayer Times';
     $('site').textContent = cfg.site.name || '';
     var logo = safeImg(cfg.site.logo);
-    $('logo').hidden = !logo; if (logo) $('logo').src = logo;
+    $('logo').hidden = !logo;
+    if (logo) $('logo').src = logo; else $('logo').removeAttribute('src');
     var t = (d.ticker || '').trim();
     $('ticker').hidden = !t;
     $('tickerText').textContent = t;
@@ -44,6 +45,8 @@
       if (!r.changed) return;
       cfg = r.cfg; source = r.source;
       applyConfig();
+    }).catch(function (e) {
+      if (window.console) console.error(e);
     });
   }
 
@@ -109,6 +112,13 @@
     return -1;
   }
 
+  function nextJumuahAt(t) {
+    for (var i = 0; i < sched.jumuah.length; i++) {
+      if (sched.jumuah[i].getTime() > t) return sched.jumuah[i];
+    }
+    return null;
+  }
+
   /* ---------- next prayer bar ---------- */
   function renderNext(now) {
     var d = cfg.display, bar = $('next'), right = $('nextRight');
@@ -117,21 +127,41 @@
     var waiting = null;
     if (d.showIqamah) {
       sched.rows.forEach(function (r) {
-        var iq = r.iqamah;
-        if (sched.isFriday && r.key === 'dhuhr' && sched.jumuah.length) iq = sched.jumuah[0];
-        if (!waiting && r.start && iq && t >= r.start.getTime() && t < iq.getTime()) waiting = { r: r, iq: iq };
+        if (waiting || !r.start) return;
+        if (sched.isFriday && r.key === 'dhuhr' && sched.jumuah.length) {
+          var nj = nextJumuahAt(t);
+          if (nj) {
+            var waitStart = Math.min(r.start.getTime(), nj.getTime() - 30 * 60000);
+            if (t >= waitStart && t < nj.getTime()) waiting = { r: r, iq: nj };
+          }
+          return;
+        }
+        if (r.iqamah && t >= r.start.getTime() && t < r.iqamah.getTime()) waiting = { r: r, iq: r.iqamah };
       });
+    }
+    function nextRowAfter(ms) {
+      var found = null;
+      sched.rows.forEach(function (r) {
+        if (found || !r.start) return;
+        if (sched.isFriday && r.key === 'dhuhr' && d.showIqamah && sched.jumuah.length) {
+          var nj = nextJumuahAt(ms);
+          var eff = nj && nj.getTime() < r.start.getTime() ? nj : r.start;
+          if (eff.getTime() > ms) found = { r: r, at: eff, isJumuah: true };
+          return;
+        }
+        if (r.start.getTime() > ms) found = { r: r, at: r.start, isJumuah: false };
+      });
+      return found;
     }
     if (waiting) {
       lbl = 'Iqamah'; nm = (sched.isFriday && waiting.r.key === 'dhuhr' ? name('jumuah') : name(waiting.r.key)) + '  ' + M.fmtTime(waiting.iq, cfg);
       target = waiting.iq; soon = true;
     } else {
-      var nx = null;
-      sched.rows.forEach(function (r) { if (!nx && r.start && r.start.getTime() > t) nx = r; });
+      var nx = nextRowAfter(t);
       if (nx) {
         lbl = 'Next prayer';
-        nm = (sched.isFriday && nx.key === 'dhuhr' && d.showIqamah && sched.jumuah.length ? name('jumuah') : name(nx.key)) + '  ' + M.fmtTime(nx.start, cfg);
-        target = nx.start;
+        nm = (nx.isJumuah ? name('jumuah') : name(nx.r.key)) + '  ' + M.fmtTime(nx.at, cfg);
+        target = nx.at;
       } else {
         lbl = 'Next prayer (tomorrow)'; nm = name('fajr') + '  ' + M.fmtTime(sched.tomorrowFajr, cfg); target = sched.tomorrowFajr;
       }
@@ -148,16 +178,14 @@
       right.appendChild(el('b', null, name(sched.rows[cur].key)));
       right.appendChild(el('br'));
       right.appendChild(document.createTextNode('Ends at ' + M.fmtTime(sched.rows[cur].end, cfg)));
-    } else if (t < sched.rows[0].start.getTime() && sched.prevIshaEnd && t < sched.prevIshaEnd.getTime() && d.showStartEnd) {
+    } else if (sched.rows[0].start && t < sched.rows[0].start.getTime() && sched.prevIshaEnd && t < sched.prevIshaEnd.getTime() && d.showStartEnd) {
       right.appendChild(document.createTextNode('Now: '));
       right.appendChild(el('b', null, name('isha')));
       right.appendChild(el('br'));
       right.appendChild(document.createTextNode('Ends at ' + M.fmtTime(sched.prevIshaEnd, cfg)));
     } else if (!waiting && d.showIqamah) {
-      var nx2 = null;
-      sched.rows.forEach(function (r) { if (!nx2 && r.start && r.start.getTime() > t) nx2 = r; });
-      var iq2 = nx2 ? nx2.iqamah : sched.tomorrowFajrIqamah;
-      if (nx2 && sched.isFriday && nx2.key === 'dhuhr' && sched.jumuah.length) iq2 = sched.jumuah[0];
+      var nx2 = nextRowAfter(t);
+      var iq2 = nx2 ? (nx2.isJumuah ? nextJumuahAt(t) : nx2.r.iqamah) : sched.tomorrowFajrIqamah;
       if (iq2) right.textContent = 'Iqamah ' + M.fmtTime(iq2, cfg);
     } else if (cur < 0) right.textContent = 'Between prayers';
   }
@@ -167,7 +195,7 @@
     var r = cfg.ramadan || {}, box = $('ramadan');
     var on = r.mode === 'on' || (r.mode === 'auto' && M.hijriMonth(now, cfg) === 9);
     box.hidden = !on;
-    if (!on) return;
+    if (!on || !sched.rows[0].start || !sched.rows[3].start || !sched.tomorrowFajr) return;
     var imsak = (Number(r.imsakMin) || 0) * 60000, t = now.getTime();
     var suhoor = new Date(sched.rows[0].start.getTime() - imsak), iftar = sched.rows[3].start;
     var nextSuhoor = new Date(sched.tomorrowFajr.getTime() - imsak);
@@ -254,7 +282,7 @@
     var panel = $('panel'), p = M.zoneParts(new Date(), cfg.location.tz), d = cfg.display;
     var list = [];
     if (d.showWeather) list.push({ type: 'weather' });
-    if (d.showSlides) (cfg.slides || []).forEach(function (s) { if (slideActive(s, p)) list.push(s); });
+    if (d.showSlides && Array.isArray(cfg.slides)) cfg.slides.forEach(function (s) { if (slideActive(s, p)) list.push(s); });
     var sig = JSON.stringify(list);
     if (!force && sig === panel.dataset.sig && slideTimer) return;
     panel.dataset.sig = sig;
@@ -285,7 +313,8 @@
   function stopSlides() { clearTimeout(slideTimer); slideTimer = null; }
   function scheduleNext() {
     if (slides.length < 2) return;
-    var cur = slides[slideIdx].def, secs = Number(cur.duration) || Number(cfg.display.slideSeconds) || 12;
+    var cur = slides[slideIdx].def, raw = Number(cur.duration) || Number(cfg.display.slideSeconds) || 12;
+    var secs = Math.min(Math.max(raw, 5), 3600);
     if (cur.type === 'weather') secs = Math.max(secs, 15);
     slideTimer = setTimeout(function () {
       slides[slideIdx].node.classList.remove('on');
@@ -351,10 +380,10 @@
     if (!cfg.display.showWeather || covered) return;
     if (!force && Date.now() - weatherAt < 15 * 60000) return;
     weatherAt = Date.now();
-    var L = cfg.location;
+    var L = cfg.location, tz = M.safeTimeZone(L.tz);
     var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(L.lat) + '&longitude=' + encodeURIComponent(L.lon) +
       '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day' +
-      '&timezone=' + encodeURIComponent(L.tz) + '&forecast_days=2&wind_speed_unit=kmh';
+      '&timezone=' + encodeURIComponent(tz) + '&forecast_days=2&wind_speed_unit=kmh';
     fetch(url).then(function (r) { return r.json(); }).then(function (j) { weatherData = j; renderWeather(); })
       .catch(function () { if (!weatherData) { weatherData = false; renderWeather(); } });
   }
@@ -362,17 +391,16 @@
   /* ---------- main loop ---------- */
   var gregFmt = {};
   function tick() {
-    var now = new Date(), tz = cfg.location.tz, p = M.zoneParts(now, tz);
-    var mk = p.y + '-' + p.m + '-' + p.d + ' ' + p.h + ':' + p.mi;
-    var st;
     try {
+      var now = new Date(), tz = M.safeTimeZone(cfg.location.tz), p = M.zoneParts(now, tz);
+      var mk = p.y + '-' + p.m + '-' + p.d + ' ' + p.h + ':' + p.mi;
       if (mk !== minuteKey) {
         minuteKey = mk;
         sched = M.schedule(cfg, now);
         var dk = p.y + '-' + p.m + '-' + p.d;
         if (dk !== dayKey) { dayKey = dk; buildSlides(false); }
       }
-      st = overlayState(now);
+      var st = overlayState(now);
       renderOverlay(st, now);
       if (st && st.kind === 'night') return; // nothing else to draw
       var minuteChanged = $('rows').dataset.mk !== mk;
@@ -383,6 +411,7 @@
       clock.textContent = m ? m[1] : t;
       if (cfg.display.showSeconds) clock.appendChild(el('span', 'sec', String(p.s).padStart(2, '0')));
       if (m && m[2]) clock.appendChild(el('span', 'ap', m[2]));
+      if (Object.keys(gregFmt).length > 32) gregFmt = {};
       var gf = gregFmt[tz] || (gregFmt[tz] = new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
       $('greg').textContent = gf.format(now);
       var maghrib = sched.rows[3].start;
@@ -398,14 +427,22 @@
   }
 
   function loop() {
-    tick();
-    var covered2 = covered && !$('ovNight').hidden;
-    // once a minute at night, every second otherwise
-    var n = new Date(), wait = covered2 ? (60 - n.getSeconds()) * 1000 - n.getMilliseconds() + 30 : 1000 - n.getMilliseconds() + 5;
-    setTimeout(loop, wait);
+    var covered2 = false;
+    try {
+      tick();
+      covered2 = covered && !$('ovNight').hidden;
+    } finally {
+      // once a minute at night, every second otherwise
+      var n = new Date(), wait = covered2 ? (60 - n.getSeconds()) * 1000 - n.getMilliseconds() + 30 : 1000 - n.getMilliseconds() + 5;
+      setTimeout(loop, Math.max(250, wait));
+    }
   }
 
-  reloadConfig().then(function () { applyConfig(); loop(); loadWeather(true); });
+  reloadConfig().then(function () {
+    try { applyConfig(); } catch (e) { if (window.console) console.error(e); }
+    loop();
+    loadWeather(true);
+  });
   setInterval(function () { reloadConfig(); }, 60000);
   if ('wakeLock' in navigator) {
     var wl = function () { navigator.wakeLock.request('screen').catch(function () { }); };

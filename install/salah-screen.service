@@ -1,8 +1,10 @@
 [Unit]
 Description=Salah Screen prayer time display
 After=network-online.target
+Wants=network-online.target
 [Service]
-User=salah
+User=_salahscreen
+Group=_salahscreen
 ExecStart=/opt/salah-screen/salah-screen -data /var/lib/salah-screen -listen :8080
 Restart=always
 NoNewPrivileges=true

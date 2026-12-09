@@ -27,7 +27,7 @@ That is the only file you need. The first time it runs, it downloads Salah Scree
 4. The prayer screen opens full screen. To leave full screen press `Alt + F4`.
 
 ### Step 3. Find the setup code
-Open the folder `C:\SalahScreen\data` and open `setup-code.txt`. It contains a 6 digit number. You need it once.
+Open the folder `C:\SalahScreen\data` and open `setup-code.txt`. It contains a 12 digit number. You need it once.
 
 ### Step 4. Find the computer's address
 1. Press the Windows key, type `cmd`, press Enter.
@@ -51,7 +51,7 @@ Now go to **First setup from your phone** below.
 3. **Operating system:** choose **Raspberry Pi OS (other)** then **Raspberry Pi OS Lite (64-bit)**.
 4. **Storage:** choose your memory card.
 5. Click **Next**, then **Edit settings**:
-   * Set a **username** (for example `salah`) and a **password**. Write them down.
+   * Set a **username** (for example `masjid`) and a **password**. Write them down.
    * Tick **Configure wireless LAN** and enter your Wi-Fi name and password (skip this if you use a network cable).
    * Set your **time zone**.
    * On the **Services** tab, tick **Enable SSH** with password.
@@ -71,11 +71,11 @@ curl -fsSL https://raw.githubusercontent.com/samadfm/salah-screen/main/install/i
 
 It takes 5 to 15 minutes. At the end it shows:
 * **Display** and **Admin** links with the Pi's address, for example `http://192.168.1.60:8080/admin/`
-* A **setup code** with 6 digits
+* A **setup code** with 12 digits
 
 Write both down, then type `sudo reboot` and press Enter. After the restart the TV shows the prayer screen on its own, every time the Pi is switched on.
 
-> Tip: instead of a keyboard you can do Step 2 and 3 from a laptop with `ssh salah@raspberrypi.local`.
+> Tip: instead of a keyboard you can do Step 2 and 3 from a laptop with `ssh masjid@raspberrypi.local`.
 
 ---
 
@@ -131,7 +131,7 @@ Turn off sleep and screen saver in the TV or computer settings. Some TVs have an
 Only for the weather and the city search. Prayer times are calculated on the screen and keep working without internet.
 
 **I forgot the admin password.**
-On the server run `salah-screen -reset-password` (Windows: open Command Prompt in the folder and run `salah-screen-windows-amd64.exe -reset-password`), restart it, and use the new setup code.
+On Linux or Raspberry Pi run `sudo /opt/salah-screen/salah-screen -data /var/lib/salah-screen -reset-password && sudo systemctl restart salah-screen`. On Windows open Command Prompt in `C:\SalahScreen`, run `salah-screen-windows-amd64.exe -data data -reset-password`, restart the computer or program, and use the new setup code in `data\setup-code.txt`.
 
 **How do I update it?**
 You do not need to. Raspberry Pi and Linux installs check for updates every day, and on Windows every start of `windows-kiosk.bat` installs the newest version. Every download is checked against its published checksum before it is used.

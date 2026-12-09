@@ -1,7 +1,7 @@
 /* Salah Screen admin console. SPDX-License-Identifier: AGPL-3.0-or-later */
 (function () {
   'use strict';
-  var M = window.SalahScreen, cfg = M.withDefaults(null), serverMode = false;
+  var M = window.SalahScreen, cfg = M.withDefaults(null), serverMode = false, serverVersion = '';
   function $(id) { return document.getElementById(id); }
   function api(method, url, body) {
     return fetch('../api/' + url, {
@@ -10,13 +10,12 @@
     }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || ('Error ' + r.status)); return j; }); });
   }
   function getPath(o, p) { return p.split('.').reduce(function (a, k) { return a == null ? a : a[k]; }, o); }
-  function setPath(o, p, v) { var ks = p.split('.'), last = ks.pop(); ks.forEach(function (k) { if (typeof o[k] !== 'object' || !o[k]) o[k] = {}; o = o[k]; }); o[last] = v; }
+  function setPath(o, p, v) { var ks = p.split('.'), last = ks.pop(); ks.forEach(function (k) { if (k === '__proto__' || k === 'constructor' || k === 'prototype') return; if (typeof o[k] !== 'object' || !o[k]) o[k] = {}; o = o[k]; }); if (last !== '__proto__' && last !== 'constructor' && last !== 'prototype') o[last] = v; }
   function msg(t, bad) { var m = $('saveMsg'); m.textContent = t; m.className = bad ? 'err' : 'ok'; }
 
   /* ---------- start: server or this browser only ---------- */
   fetch('../api/status', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (s) {
-    serverMode = true; $('ver').textContent = s.version;
-    checkUpdate(s.version);
+    serverMode = true; serverVersion = s.version || ''; $('ver').textContent = serverVersion;
     if (s.needSetup) showAuth('setup'); else if (!s.loggedIn) showAuth('login'); else start();
   }).catch(function () {
     serverMode = false;
@@ -26,9 +25,11 @@
     start();
   });
 
-  // Tell the admin when a newer release exists. Linux, Raspberry Pi and Windows installs update themselves daily.
+  // Tell the logged in admin when a newer release exists. Linux, Raspberry Pi and Windows installs update themselves daily.
+  var updateChecked = false;
   function checkUpdate(cur) {
-    if (!/^v\d/.test(cur)) return;
+    if (updateChecked || !/^v\d/.test(cur)) return;
+    updateChecked = true;
     fetch('https://api.github.com/repos/samadfm/salah-screen/releases/latest').then(function (r) { return r.json(); }).then(function (j) {
       if (!j.tag_name || j.tag_name === cur) return;
       var b = $('banner'); b.hidden = false;
@@ -40,7 +41,7 @@
     $('authView').hidden = false; $('appView').hidden = true;
     var setup = kind === 'setup';
     $('authTitle').textContent = setup ? 'Create the admin password' : 'Log in';
-    $('authHelp').textContent = setup ? 'Enter the 6 digit setup code shown in the server log (also in data/setup-code.txt), then choose a password of 10 or more characters.' : '';
+    $('authHelp').textContent = setup ? 'Enter the 12 digit setup code shown in the server log (also in data/setup-code.txt), then choose a password of 10 or more characters.' : '';
     $('codeRow').hidden = !setup; $('pw2Row').hidden = !setup;
     $('pw').autocomplete = setup ? 'new-password' : 'current-password';
     $('authBtn').textContent = setup ? 'Create password' : 'Log in';
@@ -58,6 +59,7 @@
   function start() {
     $('appView').hidden = false;
     $('logoutBtn').hidden = !serverMode;
+    if (serverMode) checkUpdate(serverVersion);
     var load = serverMode ? fetch('../api/config', { cache: 'no-store' }).then(function (r) { return r.json(); }) : Promise.resolve(M.readLocal());
     load.then(function (j) { cfg = M.withDefaults(j); buildDynamic(); fill(); renderSlides(); preview(); });
   }
@@ -93,7 +95,7 @@
       var v = getPath(cfg, f.dataset.path);
       if (f.type === 'checkbox') f.checked = !!v; else f.value = v == null ? '' : v;
     });
-    $('jumuahTimes').value = (cfg.iqamah.jumuah || []).join(', ');
+    $('jumuahTimes').value = (Array.isArray(cfg.iqamah.jumuah) ? cfg.iqamah.jumuah : []).join(', ');
     showLogo();
   }
   function read() {
@@ -104,12 +106,21 @@
       if (f.dataset.path === 'iqamah.roundTo') v = Number(v);
       setPath(cfg, f.dataset.path, v);
     });
-    cfg.iqamah.jumuah = $('jumuahTimes').value.split(',').map(function (s) { return s.trim(); }).filter(function (s) { return /^\d{1,2}:\d{2}$/.test(s); });
+    cfg.location.tz = String(cfg.location.tz || '').trim();
+    cfg.iqamah.jumuah = $('jumuahTimes').value.split(',').map(function (s) { return s.trim(); }).filter(function (s) { return !!M.hm(s); });
   }
 
   /* ---------- save ---------- */
   $('saveBtn').onclick = function () {
     read();
+    if (!M.validTimeZone(cfg.location.tz)) {
+      msg('Enter a valid IANA time zone such as Pacific/Auckland or Europe/London.', true);
+      return;
+    }
+    if (!isFinite(cfg.location.lat) || cfg.location.lat < -90 || cfg.location.lat > 90 || !isFinite(cfg.location.lon) || cfg.location.lon < -180 || cfg.location.lon > 180) {
+      msg('Latitude must be between -90 and 90, and longitude between -180 and 180.', true);
+      return;
+    }
     var p = serverMode ? api('PUT', 'config', cfg) : Promise.resolve(M.writeLocal(cfg));
     p.then(function () { msg('Saved. The screen updates within 1 minute.'); preview(); }).catch(function (e) { msg(e.message, true); if (/log in/.test(e.message)) showAuth('login'); });
   };
@@ -123,6 +134,7 @@
   /* ---------- today preview ---------- */
   function preview() {
     try {
+      if (!M.validTimeZone(cfg.location.tz)) throw new Error('invalid time zone ' + (cfg.location.tz || '(empty)'));
       var s = M.schedule(cfg, new Date()), rows = s.rows.map(function (r) {
         return '<tr><td>' + r.key + '</td><td>' + M.fmtTime(r.start, cfg) + '</td><td>' + M.fmtTime(r.end, cfg) + '</td><td>' + M.fmtTime(r.iqamah, cfg) + '</td></tr>';
       }).join('');
@@ -164,11 +176,15 @@
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
         res(c.toDataURL('image/jpeg', 0.85));
       };
-      img.onerror = function () { rej(new Error('Could not read that image')); };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('Could not read that image')); };
       img.src = url;
     });
   }
-  function showLogo() { var l = $('logoPreview'); l.hidden = !cfg.site.logo; if (cfg.site.logo) l.src = cfg.site.logo; }
+  function showLogo() {
+    var l = $('logoPreview'), u = M.safeImg(cfg.site.logo);
+    l.hidden = !u;
+    if (u) l.src = u; else l.removeAttribute('src');
+  }
   $('logoFile').onchange = function () { var f = this.files[0]; if (!f) return; uploadImage(f).then(function (u) { cfg.site.logo = u; showLogo(); msg('Logo added. Press Save.'); }).catch(function (e) { msg(e.message, true); }); };
   $('logoClear').onclick = function () { cfg.site.logo = ''; showLogo(); };
 
@@ -176,7 +192,7 @@
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   function renderSlides() {
     var list = $('slideList'); list.textContent = '';
-    (cfg.slides || []).forEach(function (s, i) {
+    (Array.isArray(cfg.slides) ? cfg.slides : []).forEach(function (s, i) {
       var n = $('slideTpl').content.firstElementChild.cloneNode(true);
       var q = function (c) { return n.querySelector(c); };
       var isImg = s.type === 'image';
@@ -185,7 +201,8 @@
       q('.s-enabled').checked = s.enabled !== false;
       q('.s-title').value = s.title || ''; q('.s-body').value = s.body || ''; q('.s-source').value = s.source || '';
       q('.s-from').value = s.from || ''; q('.s-to').value = s.to || ''; q('.s-dur').value = s.duration || '';
-      if (isImg && s.image) q('.s-img').src = s.image; else q('.s-img').hidden = true;
+      var imgSrc = isImg ? M.safeImg(s.image) : '';
+      if (imgSrc) q('.s-img').src = imgSrc; else q('.s-img').hidden = true;
       var days = q('.days');
       DAYS.forEach(function (d, k) {
         var lb = document.createElement('label'); lb.className = 'chk';
@@ -193,7 +210,7 @@
         cb.onchange = function () { var all = Array.prototype.map.call(days.querySelectorAll('input'), function (x, j) { return x.checked ? j : -1; }).filter(function (j) { return j >= 0; }); s.days = all.length === 7 ? [] : all; };
         lb.appendChild(cb); lb.appendChild(document.createTextNode(' ' + d)); days.appendChild(lb);
       });
-      function bind(cls, key, num) { q(cls).oninput = function () { s[key] = num ? (Number(this.value) || undefined) : this.value; }; }
+      function bind(cls, key, num) { q(cls).oninput = function () { s[key] = num ? (Math.max(5, Number(this.value)) || undefined) : this.value; }; }
       bind('.s-title', 'title'); bind('.s-body', 'body'); bind('.s-source', 'source'); bind('.s-from', 'from'); bind('.s-to', 'to'); bind('.s-dur', 'duration', true);
       q('.s-enabled').onchange = function () { s.enabled = this.checked; };
       q('.s-file').onchange = function () { var f = this.files[0]; if (!f) return; uploadImage(f).then(function (u) { s.image = u; renderSlides(); msg('Image added. Press Save.'); }).catch(function (e) { msg(e.message, true); }); };
@@ -203,7 +220,7 @@
       list.appendChild(n);
     });
   }
-  function addSlide(type) { cfg.slides = cfg.slides || []; cfg.slides.push({ id: Date.now().toString(36), type: type, enabled: true, days: [] }); renderSlides(); }
+  function addSlide(type) { cfg.slides = Array.isArray(cfg.slides) ? cfg.slides : []; cfg.slides.push({ id: Date.now().toString(36), type: type, enabled: true, days: [] }); renderSlides(); }
   $('addText').onclick = function () { addSlide('text'); };
   $('addImage').onclick = function () { addSlide('image'); };
 
@@ -216,7 +233,7 @@
   };
   $('importFile').onchange = function () {
     var f = this.files[0]; if (!f) return;
-    f.text().then(function (t) { cfg = M.withDefaults(JSON.parse(t)); fill(); renderSlides(); msg('Settings loaded. Press Save to apply them.'); }).catch(function () { msg('That file is not a settings backup', true); });
+    f.text().then(function (t) { cfg = M.withDefaults(JSON.parse(t)); fill(); renderSlides(); preview(); msg('Settings loaded. Press Save to apply them.'); }).catch(function () { msg('That file is not a settings backup', true); });
   };
   $('pwBtn').onclick = function () {
     api('POST', 'password', { password: $('curPw').value, newPassword: $('newPw').value })

@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.github.com; base-uri 'none'; form-action 'self'">
 <title>Salah Screen admin</title>
 <link rel="stylesheet" href="admin.css">
 </head>
@@ -165,7 +166,7 @@
         <label>New password (10 or more characters) <input type="password" id="newPw" autocomplete="new-password"></label>
       </div>
       <button class="btn" type="button" id="pwBtn">Change password</button>
-      <p class="help">Forgot it? On the device that runs the server, run <code>salah-screen -reset-password</code> and restart it.</p>
+      <p class="help">Forgot it? On the device that runs the server, run <code>salah-screen -data /var/lib/salah-screen -reset-password</code> (or <code>salah-screen -reset-password</code> if using <code>./data</code>) and restart it.</p>
     </div>
   </section>
 

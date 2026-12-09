@@ -71,7 +71,7 @@ To also show the screen full screen on the same device every time it starts (per
 curl -fsSL https://raw.githubusercontent.com/samadfm/salah-screen/main/install/install-linux.sh | sudo bash -s -- --kiosk
 ```
 
-The installer prints your display link, your admin link and a 6 digit setup code.
+The installer prints your display link, your admin link and a 12 digit setup code.
 
 ### Docker
 
@@ -100,7 +100,7 @@ Download `salah-screen-macos-arm64` (Apple silicon) or `salah-screen-macos-amd64
 ## First setup (2 minutes)
 
 1. On your phone, open `http://<device-ip>:8080/admin/` (the installer shows the link).
-2. Enter the 6 digit setup code and choose a password.
+2. Enter the 12 digit setup code and choose a password.
 3. Search for your city. Location and time zone fill in automatically.
 4. Choose **Home** or **Masjid**, press *Apply recommended settings*, then **Save**.
 
@@ -140,14 +140,14 @@ Built to be safe on a shared network such as a masjid office or a house with ten
 
 * No default password. Creating the admin needs the setup code that only the installer sees.
 * Passwords stored as PBKDF2 SHA-256 hashes with 600,000 rounds. Repeated wrong passwords lock that address out, with longer waits each time.
-* HttpOnly, SameSite Strict session cookies. Every change also needs a custom header and a matching Origin, so other websites cannot change your screen.
+* HttpOnly, SameSite Strict session cookies. Every change also needs a custom header, a matching Origin and a local Host header, so other websites and DNS rebinding cannot read or change your screen.
 * Strict Content Security Policy, no inline scripts, and all text you enter is shown as plain text.
 * Release files are published with SHA256 checksums, and the installer and updaters refuse any file that does not match.
-* Uploads accept only PNG, JPG, WEBP and GIF images up to 8 MB, checked by their content and saved under random names.
-* Runs as an unprivileged user with a hardened systemd service, or as a non root Docker container.
-* No analytics and no accounts. Nothing leaves your network except the weather and city search requests made by the browser.
+* Uploads accept only PNG, JPG, WEBP and GIF images up to 8 MB and 4096 x 4096 pixels, checked by their content and saved under random names.
+* Runs as a dedicated unprivileged system user (`_salahscreen`) with a hardened systemd service, or as a non root Docker container.
+* No analytics and no accounts. Nothing leaves your network except the weather, city search and logged in admin update notice requests made by the browser.
 
-Keep it on your local network. If you need to reach it from outside, use a VPN such as WireGuard or Tailscale instead of opening a port on your router. Forgot the password? Run `salah-screen -reset-password` and restart.
+Keep it on your local network. If you need to reach it from outside, use a VPN such as WireGuard or Tailscale instead of opening a port on your router. Forgot the password? On Linux run `sudo /opt/salah-screen/salah-screen -data /var/lib/salah-screen -reset-password && sudo systemctl restart salah-screen` (or `salah-screen -reset-password` if using `./data`).
 
 ## Content and copyright
 
@@ -166,6 +166,8 @@ go build -o salah-screen .        # Go 1.24 or newer
 |---|---|---|
 | `-listen` | `:8080` | Address and port to serve on |
 | `-data` | `./data` | Folder for settings and images |
+| `-allow-host` | | Optional comma separated domain names allowed in the Host header |
+| `-trust-proxy` | | Trust `X-Forwarded-Proto` from a reverse proxy |
 | `-reset-password` | | Remove the admin password so a new one can be set |
 | `-version` | | Print the version |
 

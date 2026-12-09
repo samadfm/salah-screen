@@ -13,19 +13,27 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -39,28 +47,41 @@ var version = "dev" // set at build time with -ldflags "-X main.version=v1.2.3"
 var webFS embed.FS
 
 const (
-	maxConfigBytes = 1 << 20 // 1 MiB
-	maxUploadBytes = 8 << 20 // 8 MiB
-	sessionTTL     = 12 * time.Hour
-	pbkdfIter      = 600000
-	cookieName     = "salah_session"
+	maxConfigBytes   = 1 << 20 // 1 MiB
+	maxUploadBytes   = 8 << 20 // 8 MiB
+	maxImageDim      = 4096
+	maxMediaFiles    = 200
+	maxSlides        = 200
+	maxActiveSession = 256
+	maxFailEntries   = 4096
+	setupCodeDigits  = 12
+	globalSetupKey   = "__setup_global__"
+	sessionTTL       = 12 * time.Hour
+	pbkdfIter        = 600000
+	cookieName       = "salah_session"
 )
 
+var errHashBusy = errors.New("authentication busy")
+
 type server struct {
-	dataDir   string
-	mu        sync.RWMutex
-	cfg       []byte // current config JSON
-	etag      string
-	sessMu    sync.Mutex
-	sessions  map[string]time.Time
-	failMu    sync.Mutex
-	fails     map[string]*failInfo
-	setupMu   sync.Mutex
-	setupCode string
+	dataDir      string
+	allowedHosts map[string]bool
+	trustProxy   bool
+	hashTimeout  time.Duration
+	mu           sync.RWMutex
+	cfg          []byte // current config JSON
+	etag         string
+	sessMu       sync.Mutex
+	sessions     map[string]time.Time
+	failMu       sync.Mutex
+	fails        map[string]*failInfo
+	setupMu      sync.Mutex
+	setupCode    string
 }
 
 type failInfo struct {
 	count int
+	last  time.Time
 	until time.Time
 }
 
@@ -73,6 +94,8 @@ type authFile struct {
 func main() {
 	listen := flag.String("listen", ":8080", "address to listen on, for example :8080 or 127.0.0.1:8080")
 	dataDir := flag.String("data", "./data", "folder for settings and uploaded images")
+	allowHost := flag.String("allow-host", "", "optional comma separated domain names allowed in the Host header")
+	trustProxy := flag.Bool("trust-proxy", false, "trust X-Forwarded-Proto from a reverse proxy")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	resetPw := flag.Bool("reset-password", false, "remove the admin password so a new one can be set in the console")
 	flag.Parse()
@@ -80,23 +103,89 @@ func main() {
 		fmt.Println(appName, version)
 		return
 	}
-	if err := os.MkdirAll(filepath.Join(*dataDir, "media"), 0o750); err != nil {
-		log.Fatal(err)
-	}
-	s := &server{dataDir: *dataDir, sessions: map[string]time.Time{}, fails: map[string]*failInfo{}}
 	if *resetPw {
-		os.Remove(s.authPath())
-		fmt.Println("Admin password removed. Start the server and open /admin to set a new one.")
+		if err := resetPassword(*dataDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("Admin password removed. Restart the server and open /admin/ to set a new one.")
 		return
 	}
-	if err := s.loadConfig(); err != nil {
+	s, err := newServer(*dataDir, parseHostList(*allowHost), *trustProxy)
+	if err != nil {
 		log.Fatal(err)
 	}
-	if !s.hasPassword() {
-		s.setupCode = randomDigits(6)
-		_ = os.WriteFile(filepath.Join(*dataDir, "setup-code.txt"), []byte(s.setupCode+"\n"), 0o600)
+	srv := &http.Server{
+		Addr:              *listen,
+		Handler:           s.handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
+	log.Printf("%s %s listening on %s, data in %s", appName, version, *listen, *dataDir)
+	log.Printf("Display: http://<this-device-ip>%s/display/   Admin: http://<this-device-ip>%s/admin/", portOf(*listen), portOf(*listen))
+	if s.setupCode != "" {
+		log.Printf("FIRST RUN: open /admin/ and enter setup code %s to create the admin password (also saved in %s)",
+			s.setupCode, filepath.Join(*dataDir, "setup-code.txt"))
+	}
+	go s.janitor()
+	log.Fatal(srv.ListenAndServe())
+}
 
+func resetPassword(dataDir string) error {
+	authPath := filepath.Join(dataDir, "auth.json")
+	err := os.Remove(authPath)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if runtime.GOOS == "linux" && dataDir == "./data" {
+			return fmt.Errorf("no admin password found at %s (for systemd installs run: sudo /opt/salah-screen/salah-screen -data /var/lib/salah-screen -reset-password && sudo systemctl restart salah-screen)", authPath)
+		}
+		return fmt.Errorf("no admin password found at %s (pass -data <folder> if your data folder is elsewhere)", authPath)
+	}
+	return fmt.Errorf("could not remove %s: %w", authPath, err)
+}
+
+func parseHostList(csv string) map[string]bool {
+	m := map[string]bool{}
+	for _, part := range strings.Split(csv, ",") {
+		if h := parseHostOnly(part); h != "" {
+			m[h] = true
+		}
+	}
+	return m
+}
+
+func newServer(dataDir string, allowedHosts map[string]bool, trustProxy bool) (*server, error) {
+	if err := os.MkdirAll(filepath.Join(dataDir, "media"), 0o750); err != nil {
+		return nil, err
+	}
+	if allowedHosts == nil {
+		allowedHosts = map[string]bool{}
+	}
+	s := &server{
+		dataDir:      dataDir,
+		allowedHosts: allowedHosts,
+		trustProxy:   trustProxy,
+		hashTimeout:  2 * time.Second,
+		sessions:     map[string]time.Time{},
+		fails:        map[string]*failInfo{},
+	}
+	if err := s.loadConfig(); err != nil {
+		return nil, err
+	}
+	if !s.hasPassword() {
+		s.setupCode = randomDigits(setupCodeDigits)
+		if err := os.WriteFile(filepath.Join(dataDir, "setup-code.txt"), []byte(s.setupCode+"\n"), 0o600); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(webFS, "web")
 	files := http.FileServer(http.FS(sub))
@@ -109,7 +198,7 @@ func main() {
 		}
 		files.ServeHTTP(w, r)
 	})
-	mux.Handle("GET /", http.RedirectHandler("/display/", http.StatusFound))
+	mux.Handle("GET /{$}", http.RedirectHandler("/display/", http.StatusFound))
 	mux.Handle("GET /display/", static)
 	mux.Handle("GET /admin/", static)
 	mux.Handle("GET /vendor/", static)
@@ -126,23 +215,7 @@ func main() {
 	mux.HandleFunc("GET /api/media", s.requireAuth(s.handleListMedia))
 	mux.HandleFunc("DELETE /api/media/{name}", s.requireAuth(s.handleDeleteMedia))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
-
-	srv := &http.Server{
-		Addr:              *listen,
-		Handler:           securityHeaders(mux),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
-	}
-	log.Printf("%s %s listening on %s, data in %s", appName, version, *listen, *dataDir)
-	log.Printf("Display: http://<this-device-ip>%s/display/   Admin: http://<this-device-ip>%s/admin/", portOf(*listen), portOf(*listen))
-	if s.setupCode != "" {
-		log.Printf("FIRST RUN: open /admin/ and enter setup code %s to create the admin password (also saved in %s)",
-			s.setupCode, filepath.Join(*dataDir, "setup-code.txt"))
-	}
-	go s.janitor()
-	log.Fatal(srv.ListenAndServe())
+	return s.hostGuard(securityHeaders(mux))
 }
 
 func portOf(listen string) string {
@@ -150,6 +223,52 @@ func portOf(listen string) string {
 		return listen[i:]
 	}
 	return ""
+}
+
+// hostGuard blocks DNS rebinding attacks by rejecting unexpected public Host headers.
+func (s *server) hostGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !allowedHost(r.Host, s.allowedHosts) {
+			httpError(w, http.StatusForbidden, "host not allowed")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func parseHostOnly(h string) string {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	} else if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
+	}
+	return strings.ToLower(h)
+}
+
+func allowedHost(hostHeader string, extra map[string]bool) bool {
+	h := parseHostOnly(hostHeader)
+	if h == "" || strings.HasSuffix(h, ".") {
+		return false
+	}
+	if _, err := netip.ParseAddr(h); err == nil {
+		return true
+	}
+	if extra[h] {
+		return true
+	}
+	if h == "localhost" || !strings.Contains(h, ".") {
+		return true
+	}
+	for _, suffix := range []string{".localhost", ".local", ".lan", ".home.arpa", ".internal", ".localdomain"} {
+		if strings.HasSuffix(h, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // securityHeaders adds browser protections to every response.
@@ -205,6 +324,59 @@ func (s *server) setConfig(b []byte) {
 	s.mu.Unlock()
 }
 
+func validateConfigObject(obj map[string]any) error {
+	if loc, ok := obj["location"]; ok && loc != nil {
+		lm, ok := loc.(map[string]any)
+		if !ok {
+			return errors.New("location must be an object")
+		}
+		if lat, ok := lm["lat"]; ok && lat != nil {
+			v, ok := lat.(float64)
+			if !ok || math.IsNaN(v) || v < -90 || v > 90 {
+				return errors.New("latitude must be between -90 and 90")
+			}
+		}
+		if lon, ok := lm["lon"]; ok && lon != nil {
+			v, ok := lon.(float64)
+			if !ok || math.IsNaN(v) || v < -180 || v > 180 {
+				return errors.New("longitude must be between -180 and 180")
+			}
+		}
+	}
+	if slides, ok := obj["slides"]; ok && slides != nil {
+		sl, ok := slides.([]any)
+		if !ok {
+			return errors.New("slides must be an array")
+		}
+		if len(sl) > maxSlides {
+			return fmt.Errorf("at most %d slides are supported", maxSlides)
+		}
+		for _, item := range sl {
+			if _, ok := item.(map[string]any); !ok {
+				return errors.New("each slide must be an object")
+			}
+		}
+	}
+	if iq, ok := obj["iqamah"]; ok && iq != nil {
+		im, ok := iq.(map[string]any)
+		if !ok {
+			return errors.New("iqamah must be an object")
+		}
+		if jum, ok := im["jumuah"]; ok && jum != nil {
+			jl, ok := jum.([]any)
+			if !ok || len(jl) > 10 {
+				return errors.New("iqamah.jumuah must be an array of up to 10 times")
+			}
+			for _, t := range jl {
+				if _, ok := t.(string); !ok {
+					return errors.New("iqamah.jumuah entries must be strings")
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (s *server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	b, etag := s.cfg, s.etag
@@ -225,8 +397,12 @@ func (s *server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var obj map[string]any
-	if err := json.Unmarshal(b, &obj); err != nil {
+	if err := json.Unmarshal(b, &obj); err != nil || obj == nil {
 		httpError(w, http.StatusBadRequest, "settings must be a JSON object")
+		return
+	}
+	if err := validateConfigObject(obj); err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var pretty bytes.Buffer
@@ -234,11 +410,16 @@ func (s *server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
+	if pretty.Len() > maxConfigBytes {
+		httpError(w, http.StatusRequestEntityTooLarge, "settings are too large")
+		return
+	}
 	if err := writeFileAtomic(s.configPath(), pretty.Bytes(), 0o640); err != nil {
 		httpError(w, http.StatusInternalServerError, "could not save settings")
 		return
 	}
 	s.setConfig(pretty.Bytes())
+	s.pruneOrphanMedia(time.Hour)
 	writeJSON(w, map[string]any{"ok": true})
 }
 
@@ -261,8 +442,16 @@ func (s *server) hasPassword() bool {
 
 var hashSlots = make(chan struct{}, 2)
 
-func hashPassword(pw string, salt []byte, iter int) ([]byte, error) {
-	hashSlots <- struct{}{}
+func (s *server) hashPassword(pw string, salt []byte, iter int) ([]byte, error) {
+	timeout := s.hashTimeout
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	select {
+	case hashSlots <- struct{}{}:
+	case <-time.After(timeout):
+		return nil, errHashBusy
+	}
 	defer func() { <-hashSlots }()
 	return pbkdf2.Key(sha256.New, pw, salt, iter, 32)
 }
@@ -270,7 +459,7 @@ func hashPassword(pw string, salt []byte, iter int) ([]byte, error) {
 func (s *server) savePassword(pw string) error {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	h, err := hashPassword(pw, salt, pbkdfIter)
+	h, err := s.hashPassword(pw, salt, pbkdfIter)
 	if err != nil {
 		return err
 	}
@@ -278,25 +467,25 @@ func (s *server) savePassword(pw string) error {
 	return writeFileAtomic(s.authPath(), b, 0o600)
 }
 
-func (s *server) checkPassword(pw string) bool {
+func (s *server) checkPassword(pw string) (bool, error) {
 	b, err := os.ReadFile(s.authPath())
 	if err != nil {
-		return false
+		return false, nil
 	}
 	var a authFile
 	if json.Unmarshal(b, &a) != nil {
-		return false
+		return false, nil
 	}
 	salt, err1 := hex.DecodeString(a.Salt)
 	want, err2 := hex.DecodeString(a.Hash)
 	if err1 != nil || err2 != nil || a.Iter < 10000 {
-		return false
+		return false, nil
 	}
-	got, err := hashPassword(pw, salt, a.Iter)
+	got, err := s.hashPassword(pw, salt, a.Iter)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return subtle.ConstantTimeCompare(got, want) == 1
+	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
 func validNewPassword(pw string) error {
@@ -321,6 +510,16 @@ func readCreds(r *http.Request) (credentials, error) {
 	return c, err
 }
 
+func cleanSetupCode(code string) string {
+	var out strings.Builder
+	for _, r := range code {
+		if r != ' ' && r != '-' && r != '\t' && r != '\r' && r != '\n' {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+
 func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if !sameOrigin(r) {
 		httpError(w, http.StatusForbidden, "request blocked")
@@ -331,7 +530,7 @@ func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := clientIP(r)
-	if s.lockedOut(ip) {
+	if s.lockedOut(ip) || s.lockedOut(globalSetupKey) {
 		httpError(w, http.StatusTooManyRequests, "too many attempts, wait a minute")
 		return
 	}
@@ -347,8 +546,14 @@ func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusConflict, "already set up, please log in")
 		return
 	}
-	if s.setupCode == "" || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(c.SetupCode)), []byte(s.setupCode)) != 1 {
+	if s.lockedOut(ip) || s.lockedOut(globalSetupKey) {
+		httpError(w, http.StatusTooManyRequests, "too many attempts, wait a minute")
+		return
+	}
+	given := cleanSetupCode(c.SetupCode)
+	if s.setupCode == "" || subtle.ConstantTimeCompare([]byte(given), []byte(s.setupCode)) != 1 {
 		s.recordFail(ip)
+		s.recordFail(globalSetupKey)
 		httpError(w, http.StatusForbidden, "wrong setup code, check the server log or data/setup-code.txt")
 		return
 	}
@@ -357,11 +562,17 @@ func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.savePassword(c.NewPassword); err != nil {
+		if errors.Is(err, errHashBusy) {
+			httpError(w, http.StatusServiceUnavailable, "server is busy, please try again")
+			return
+		}
 		httpError(w, http.StatusInternalServerError, "could not save password")
 		return
 	}
 	os.Remove(filepath.Join(s.dataDir, "setup-code.txt"))
 	s.setupCode = ""
+	s.clearFails(ip)
+	s.clearFails(globalSetupKey)
 	s.startSession(w, r)
 	writeJSON(w, map[string]any{"ok": true})
 }
@@ -377,7 +588,21 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := readCreds(r)
-	if err != nil || len(c.Password) > 200 || !s.checkPassword(c.Password) {
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if len(c.Password) > 200 {
+		s.recordFail(ip)
+		httpError(w, http.StatusUnauthorized, "wrong password")
+		return
+	}
+	ok, err := s.checkPassword(c.Password)
+	if errors.Is(err, errHashBusy) {
+		httpError(w, http.StatusServiceUnavailable, "server is busy, please try again")
+		return
+	}
+	if !ok {
 		s.recordFail(ip)
 		httpError(w, http.StatusUnauthorized, "wrong password")
 		return
@@ -397,13 +622,36 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		delete(s.sessions, c.Value)
 		s.sessMu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{
+		Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, Secure: s.isSecureRequest(r),
+	})
 	writeJSON(w, map[string]any{"ok": true})
 }
 
 func (s *server) handlePassword(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if s.lockedOut(ip) {
+		httpError(w, http.StatusTooManyRequests, "too many attempts, wait a minute")
+		return
+	}
 	c, err := readCreds(r)
-	if err != nil || !s.checkPassword(c.Password) {
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if len(c.Password) > 200 {
+		s.recordFail(ip)
+		httpError(w, http.StatusUnauthorized, "current password is wrong")
+		return
+	}
+	ok, err := s.checkPassword(c.Password)
+	if errors.Is(err, errHashBusy) {
+		httpError(w, http.StatusServiceUnavailable, "server is busy, please try again")
+		return
+	}
+	if !ok {
+		s.recordFail(ip)
 		httpError(w, http.StatusUnauthorized, "current password is wrong")
 		return
 	}
@@ -412,9 +660,14 @@ func (s *server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.savePassword(c.NewPassword); err != nil {
+		if errors.Is(err, errHashBusy) {
+			httpError(w, http.StatusServiceUnavailable, "server is busy, please try again")
+			return
+		}
 		httpError(w, http.StatusInternalServerError, "could not save password")
 		return
 	}
+	s.clearFails(ip)
 	s.sessMu.Lock()
 	s.sessions = map[string]time.Time{} // sign out everywhere
 	s.sessMu.Unlock()
@@ -422,14 +675,50 @@ func (s *server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
+func (s *server) isSecureRequest(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if !s.trustProxy && !isLoopbackRemote(r.RemoteAddr) {
+		return false
+	}
+	proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
+func isLoopbackRemote(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
+}
+
 func (s *server) startSession(w http.ResponseWriter, r *http.Request) {
 	tok := randomHex(32)
+	exp := time.Now().Add(sessionTTL)
 	s.sessMu.Lock()
-	s.sessions[tok] = time.Now().Add(sessionTTL)
+	if old, err := r.Cookie(cookieName); err == nil {
+		delete(s.sessions, old.Value)
+	}
+	if len(s.sessions) >= maxActiveSession {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, t := range s.sessions {
+			if oldestKey == "" || t.Before(oldestExp) {
+				oldestKey, oldestExp = k, t
+			}
+		}
+		if oldestKey != "" {
+			delete(s.sessions, oldestKey)
+		}
+	}
+	s.sessions[tok] = exp
 	s.sessMu.Unlock()
 	http.SetCookie(w, &http.Cookie{
 		Name: cookieName, Value: tok, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		SameSite: http.SameSiteStrictMode, Secure: s.isSecureRequest(r),
 		MaxAge: int(sessionTTL.Seconds()),
 	})
 }
@@ -465,23 +754,33 @@ func (s *server) requireAuth(h http.HandlerFunc) http.HandlerFunc {
 }
 
 // sameOrigin requires the custom header our admin page sends and, when the
-// browser sends Origin, that it matches the host. Together with SameSite=Strict
-// cookies this stops other websites from changing settings.
+// browser sends Origin, that it matches the host. Together with hostGuard and
+// SameSite=Strict cookies this stops other websites from changing settings.
 func sameOrigin(r *http.Request) bool {
 	if r.Header.Get("X-Salah-Screen") != "1" {
 		return false
 	}
 	if o := r.Header.Get("Origin"); o != "" {
-		o = strings.TrimPrefix(strings.TrimPrefix(o, "http://"), "https://")
-		return o == r.Host
+		return strings.EqualFold(o, "http://"+r.Host) || strings.EqualFold(o, "https://"+r.Host)
 	}
 	return true
 }
 
+// clientIP extracts the remote address and groups IPv6 addresses by /64 prefix
+// so rotating privacy addresses on the same network share 1 lockout counter.
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if addr.Is6() {
+			if p, err := addr.Prefix(64); err == nil {
+				return p.String()
+			}
+		}
+		return addr.String()
 	}
 	return host
 }
@@ -494,17 +793,35 @@ func (s *server) lockedOut(ip string) bool {
 }
 
 func (s *server) recordFail(ip string) {
+	now := time.Now()
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
 	f := s.fails[ip]
 	if f == nil {
+		if len(s.fails) >= maxFailEntries {
+			var oldestKey string
+			var oldestAt time.Time
+			for k, v := range s.fails {
+				if now.After(v.until) && now.Sub(v.last) > time.Hour {
+					delete(s.fails, k)
+					continue
+				}
+				if oldestKey == "" || v.last.Before(oldestAt) {
+					oldestKey, oldestAt = k, v.last
+				}
+			}
+			if len(s.fails) >= maxFailEntries && oldestKey != "" {
+				delete(s.fails, oldestKey)
+			}
+		}
 		f = &failInfo{}
 		s.fails[ip] = f
 	}
 	f.count++
+	f.last = now
 	if f.count >= 5 {
 		wait := time.Minute << min(f.count-5, 6) // 1 minute, doubling, up to about an hour
-		f.until = time.Now().Add(wait)
+		f.until = now.Add(wait)
 	}
 }
 
@@ -514,23 +831,29 @@ func (s *server) clearFails(ip string) {
 	s.failMu.Unlock()
 }
 
+func (s *server) sweep(now time.Time) {
+	s.sessMu.Lock()
+	for k, exp := range s.sessions {
+		if now.After(exp) {
+			delete(s.sessions, k)
+		}
+	}
+	s.sessMu.Unlock()
+
+	s.failMu.Lock()
+	for k, f := range s.fails {
+		if now.After(f.until) && now.Sub(f.last) > time.Hour {
+			delete(s.fails, k)
+		}
+	}
+	s.failMu.Unlock()
+
+	s.pruneOrphanMedia(time.Hour)
+}
+
 func (s *server) janitor() {
-	for range time.Tick(10 * time.Minute) {
-		now := time.Now()
-		s.sessMu.Lock()
-		for k, exp := range s.sessions {
-			if now.After(exp) {
-				delete(s.sessions, k)
-			}
-		}
-		s.sessMu.Unlock()
-		s.failMu.Lock()
-		for k, f := range s.fails {
-			if now.After(f.until.Add(time.Hour)) {
-				delete(s.fails, k)
-			}
-		}
-		s.failMu.Unlock()
+	for now := range time.Tick(10 * time.Minute) {
+		s.sweep(now)
 	}
 }
 
@@ -547,6 +870,81 @@ var allowedTypes = map[string]string{
 
 func (s *server) mediaDir() string { return filepath.Join(s.dataDir, "media") }
 
+func webpDimensions(data []byte) (int, int, error) {
+	if len(data) < 25 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return 0, 0, errors.New("invalid WEBP header")
+	}
+	switch string(data[12:16]) {
+	case "VP8 ":
+		if len(data) < 30 || data[23] != 0x9d || data[24] != 0x01 || data[25] != 0x2a {
+			return 0, 0, errors.New("invalid VP8 frame header")
+		}
+		w := int(binary.LittleEndian.Uint16(data[26:28]) & 0x3fff)
+		h := int(binary.LittleEndian.Uint16(data[28:30]) & 0x3fff)
+		return w, h, nil
+	case "VP8L":
+		if data[20] != 0x2f {
+			return 0, 0, errors.New("invalid VP8L header")
+		}
+		bits := binary.LittleEndian.Uint32(data[21:25])
+		w := int(bits&0x3fff) + 1
+		h := int((bits>>14)&0x3fff) + 1
+		return w, h, nil
+	case "VP8X":
+		if len(data) < 30 {
+			return 0, 0, errors.New("invalid VP8X header")
+		}
+		w := (int(data[24]) | int(data[25])<<8 | int(data[26])<<16) + 1
+		h := (int(data[27]) | int(data[28])<<8 | int(data[29])<<16) + 1
+		return w, h, nil
+	default:
+		return 0, 0, errors.New("unsupported WEBP chunk")
+	}
+}
+
+func imageDimensions(mime string, data []byte) (int, int, error) {
+	if mime == "image/webp" {
+		return webpDimensions(data)
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return 0, 0, err
+	}
+	return cfg.Width, cfg.Height, nil
+}
+
+// pruneOrphanMedia removes uploaded images older than minAge that are not referenced in config.json.
+func (s *server) pruneOrphanMedia(minAge time.Duration) {
+	s.mu.RLock()
+	cfg := s.cfg
+	s.mu.RUnlock()
+	entries, err := os.ReadDir(s.mediaDir())
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-minAge)
+	for _, e := range entries {
+		name := e.Name()
+		if !mediaName.MatchString(name) || bytes.Contains(cfg, []byte(name)) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && info.ModTime().Before(cutoff) {
+			os.Remove(filepath.Join(s.mediaDir(), name))
+		}
+	}
+}
+
+func (s *server) countMediaFiles() int {
+	entries, _ := os.ReadDir(s.mediaDir())
+	n := 0
+	for _, e := range entries {
+		if mediaName.MatchString(e.Name()) {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+4096)
 	f, _, err := r.FormFile("file")
@@ -560,10 +958,23 @@ func (s *server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusRequestEntityTooLarge, "image is larger than 8 MB")
 		return
 	}
-	ext, ok := allowedTypes[http.DetectContentType(data)]
+	mime := http.DetectContentType(data)
+	ext, ok := allowedTypes[mime]
 	if !ok {
 		httpError(w, http.StatusUnsupportedMediaType, "only PNG, JPG, WEBP and GIF images are allowed")
 		return
+	}
+	width, height, err := imageDimensions(mime, data)
+	if err != nil || width <= 0 || height <= 0 || width > maxImageDim || height > maxImageDim {
+		httpError(w, http.StatusBadRequest, "image must be a valid picture up to 4096 x 4096 pixels")
+		return
+	}
+	if s.countMediaFiles() >= maxMediaFiles {
+		s.pruneOrphanMedia(time.Hour)
+		if s.countMediaFiles() >= maxMediaFiles {
+			httpError(w, http.StatusBadRequest, "maximum number of uploaded images reached")
+			return
+		}
 	}
 	name := randomHex(12) + "." + ext
 	if err := os.WriteFile(filepath.Join(s.mediaDir(), name), data, 0o640); err != nil {
@@ -631,8 +1042,12 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		tmp.Close()
 		return err
 	}
-	tmp.Close()
-	os.Chmod(tmp.Name(), perm)
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), perm); err != nil {
+		return err
+	}
 	return os.Rename(tmp.Name(), path)
 }
 
@@ -643,10 +1058,18 @@ func randomHex(n int) string {
 }
 
 func randomDigits(n int) string {
-	b := make([]byte, n)
-	rand.Read(b)
-	for i := range b {
-		b[i] = '0' + b[i]%10
+	out := make([]byte, 0, n)
+	var buf [32]byte
+	for len(out) < n {
+		rand.Read(buf[:])
+		for _, v := range buf {
+			if v < 250 { // largest multiple of 10 <= 255, avoids modulo bias
+				out = append(out, '0'+v%10)
+				if len(out) == n {
+					break
+				}
+			}
+		}
 	}
-	return string(b)
+	return string(out)
 }

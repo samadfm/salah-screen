@@ -1,0 +1,12 @@
+.git
+.github
+data
+dist
+docs
+install
+*.exe
+*.test
+salah-screen
+README.md
+CONTRIBUTING.md
+SECURITY.md

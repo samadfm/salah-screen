@@ -44,12 +44,36 @@
     var out = Array.isArray(base) ? base.slice() : Object.assign({}, base);
     if (!isObj(over)) return out;
     Object.keys(over).forEach(function (k) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') return;
       if (isObj(base[k]) && isObj(over[k])) out[k] = merge(base[k], over[k]);
       else if (over[k] !== undefined) out[k] = over[k];
     });
     return out;
   }
-  function withDefaults(cfg) { return merge(DEFAULTS, cfg || {}); }
+  function withDefaults(cfg) {
+    var out = merge(DEFAULTS, cfg || {});
+    if (!Array.isArray(out.slides)) out.slides = [];
+    out.slides = out.slides.filter(isObj);
+    if (!isObj(out.iqamah)) out.iqamah = merge(DEFAULTS.iqamah, {});
+    if (!Array.isArray(out.iqamah.jumuah)) out.iqamah.jumuah = DEFAULTS.iqamah.jumuah.slice();
+    return out;
+  }
+
+  function safeImg(u) {
+    return typeof u === 'string' && (/^\/media\/[a-f0-9]{24}\.(png|jpg|webp|gif)$/.test(u) || /^data:image\/(png|jpeg|webp|gif);base64,/.test(u)) ? u : '';
+  }
+
+  function validTimeZone(tz) {
+    if (!tz || typeof tz !== 'string') return false;
+    try { new Intl.DateTimeFormat('en-US', { timeZone: tz.trim() }); return true; }
+    catch (e) { return false; }
+  }
+
+  function safeTimeZone(tz) {
+    if (typeof tz === 'string' && validTimeZone(tz.trim())) return tz.trim();
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; }
+    catch (e) { return 'UTC'; }
+  }
 
   /* ---------- settings storage: server first, this browser as fallback ---------- */
   var LS_KEY = 'salahscreen.config';
@@ -77,6 +101,8 @@
   /* ---------- time zone helpers ---------- */
   var partFmt = {};
   function zoneParts(date, tz) {
+    tz = safeTimeZone(tz);
+    if (Object.keys(partFmt).length > 32) partFmt = {};
     var f = partFmt[tz] || (partFmt[tz] = new Intl.DateTimeFormat('en-US', {
       timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
       hour: 'numeric', minute: 'numeric', second: 'numeric', weekday: 'short'
@@ -88,6 +114,7 @@
   }
   // The real instant for a wall clock time in a time zone.
   function zonedToUtc(y, m, d, h, mi, tz) {
+    tz = safeTimeZone(tz);
     var guess = Date.UTC(y, m - 1, d, h, mi);
     for (var i = 0; i < 2; i++) {
       var p = zoneParts(new Date(guess), tz);
@@ -97,7 +124,12 @@
     return new Date(guess);
   }
   function addDays(y, m, d, n) { var t = new Date(Date.UTC(y, m - 1, d + n)); return [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()]; }
-  function hm(s) { var m = /^(\d{1,2}):(\d{2})/.exec(String(s || '').trim()); return m ? [+m[1], +m[2]] : null; }
+  function hm(s) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '').trim());
+    if (!m) return null;
+    var h = +m[1], mi = +m[2];
+    return h <= 23 && mi <= 59 ? [h, mi] : null;
+  }
 
   /* ---------- prayer times for one local date ---------- */
   function adhanParams(cfg) {
@@ -105,8 +137,9 @@
     var fn = A.CalculationMethod[c.method] || A.CalculationMethod.MuslimWorldLeague;
     var p = fn();
     p.madhab = c.madhab === 'hanafi' ? A.Madhab.Hanafi : A.Madhab.Shafi;
+    var lat = Number(cfg.location.lat) || 0, lon = Number(cfg.location.lon) || 0;
     if (c.highLat && c.highLat !== 'auto' && A.HighLatitudeRule[c.highLat]) p.highLatitudeRule = A.HighLatitudeRule[c.highLat];
-    else if (A.HighLatitudeRule.recommended) p.highLatitudeRule = A.HighLatitudeRule.recommended(new A.Coordinates(cfg.location.lat, cfg.location.lon));
+    else if (A.HighLatitudeRule.recommended) p.highLatitudeRule = A.HighLatitudeRule.recommended(new A.Coordinates(lat, lon));
     return p;
   }
 
@@ -130,8 +163,15 @@
     return map;
   }
 
+  function calcPrayerTimes(cfg, y, m, d) {
+    var A = global.adhan;
+    var lat = Number(cfg.location.lat); if (!isFinite(lat) || lat < -90 || lat > 90) lat = 0;
+    var lon = Number(cfg.location.lon); if (!isFinite(lon) || lon < -180 || lon > 180) lon = 0;
+    return new A.PrayerTimes(new A.Coordinates(lat, lon), new Date(y, m - 1, d, 12), adhanParams(cfg));
+  }
+
   function dayTimes(cfg, y, m, d) {
-    var tz = cfg.location.tz, out = { y: y, m: m, d: d, source: 'calc' };
+    var tz = safeTimeZone(cfg.location.tz), out = { y: y, m: m, d: d, source: 'calc' };
     var row = null;
     if (cfg.timetable.use) {
       var map = parseTimetable(cfg.timetable.csv);
@@ -139,27 +179,32 @@
     }
     if (row) {
       out.source = 'timetable';
-      PRAYERS.forEach(function (p) { var t = hm(row[p]); out[p] = t ? zonedToUtc(y, m, d, t[0], t[1], tz) : null; });
+      var fallback = null;
+      PRAYERS.forEach(function (p) {
+        var t = hm(row[p]);
+        if (t) out[p] = zonedToUtc(y, m, d, t[0], t[1], tz);
+        else { fallback = fallback || calcPrayerTimes(cfg, y, m, d); out[p] = fallback[p]; }
+      });
       SALAH.forEach(function (p) { var t = hm(row[p + 'Iqamah']); if (t) out[p + 'IqamahFixed'] = zonedToUtc(y, m, d, t[0], t[1], tz); });
     } else {
-      var A = global.adhan;
-      var pt = new A.PrayerTimes(new A.Coordinates(cfg.location.lat, cfg.location.lon), new Date(y, m - 1, d, 12), adhanParams(cfg));
+      var pt = calcPrayerTimes(cfg, y, m, d);
       PRAYERS.forEach(function (p) { out[p] = pt[p]; });
       out._pt = pt;
     }
     var adj = cfg.calc.adjust || {};
-    PRAYERS.forEach(function (p) { if (out[p] && adj[p]) out[p] = new Date(out[p].getTime() + adj[p] * 60000); });
+    PRAYERS.forEach(function (p) { if (out[p] && adj[p]) out[p] = new Date(out[p].getTime() + (Number(adj[p]) || 0) * 60000); });
     return out;
   }
 
   // Full schedule for the local day containing `now`, with start, end and iqamah per prayer.
   function schedule(cfg, now) {
-    var tz = cfg.location.tz, p = zoneParts(now, tz);
+    var tz = safeTimeZone(cfg.location.tz), p = zoneParts(now, tz);
     var today = dayTimes(cfg, p.y, p.m, p.d);
     var t1 = addDays(p.y, p.m, p.d, 1), y1 = addDays(p.y, p.m, p.d, -1);
     var tomorrow = dayTimes(cfg, t1[0], t1[1], t1[2]);
     var yesterday = dayTimes(cfg, y1[0], y1[1], y1[2]);
     function midnight(a, b) { // middle of the night between maghrib and next fajr
+      if (!a.maghrib || !b.fajr) return b.fajr || a.maghrib || now;
       return new Date(a.maghrib.getTime() + (b.fajr.getTime() - a.maghrib.getTime()) / 2);
     }
     var ishaEnd = cfg.calc.ishaEnds === 'fajr' ? tomorrow.fajr : midnight(today, tomorrow);
@@ -170,7 +215,9 @@
       var end = { fajr: today.sunrise, dhuhr: today.asr, asr: today.maghrib, maghrib: today.isha, isha: ishaEnd }[k];
       return { key: k, start: start, end: end, iqamah: iqamahFor(cfg, k, start, today, p) };
     });
-    var jumuah = (cfg.iqamah.jumuah || []).map(function (s) { var t = hm(s); return t ? zonedToUtc(p.y, p.m, p.d, t[0], t[1], tz) : null; }).filter(Boolean);
+    var jumuahList = Array.isArray(cfg.iqamah.jumuah) ? cfg.iqamah.jumuah : [];
+    var jumuah = jumuahList.map(function (s) { var t = hm(s); return t ? zonedToUtc(p.y, p.m, p.d, t[0], t[1], tz) : null; }).filter(Boolean);
+    jumuah.sort(function (a, b) { return a.getTime() - b.getTime(); });
     return {
       parts: p, isFriday: isFriday, rows: rows, sunrise: today.sunrise, sunset: today.maghrib,
       source: today.source, jumuah: jumuah, prevIshaEnd: prevIshaEnd, yesterdayIsha: yesterday.isha,
@@ -185,7 +232,7 @@
     if (rule.type === 'fixed') {
       var t = hm(rule.value);
       if (!t) return null;
-      var fixed = zonedToUtc(day.y, day.m, day.d, t[0], t[1], cfg.location.tz);
+      var fixed = zonedToUtc(day.y, day.m, day.d, t[0], t[1], safeTimeZone(cfg.location.tz));
       return fixed < start ? start : fixed; // never before the adhan
     }
     var ms = start.getTime() + (Number(rule.value) || 0) * 60000;
@@ -199,9 +246,11 @@
   function fmtTime(date, cfg, opts) {
     if (!date) return '--';
     opts = opts || {};
-    var key = cfg.location.tz + (cfg.display.clock24 ? 'H' : 'h') + (opts.seconds ? 's' : '');
+    var tz = safeTimeZone(cfg.location.tz);
+    if (Object.keys(timeFmt).length > 64) timeFmt = {};
+    var key = tz + (cfg.display.clock24 ? 'H' : 'h') + (opts.seconds ? 's' : '');
     var f = timeFmt[key] || (timeFmt[key] = new Intl.DateTimeFormat('en-US', {
-      timeZone: cfg.location.tz, hour: 'numeric', minute: '2-digit', second: opts.seconds ? '2-digit' : undefined,
+      timeZone: tz, hour: 'numeric', minute: '2-digit', second: opts.seconds ? '2-digit' : undefined,
       hour12: !cfg.display.clock24
     }));
     return f.format(date);
@@ -231,7 +280,8 @@
 
   global.SalahScreen = {
     PRAYERS: PRAYERS, SALAH: SALAH, DEFAULTS: DEFAULTS, MASJID_PRESET: MASJID_PRESET,
-    merge: merge, withDefaults: withDefaults, loadConfig: loadConfig, readLocal: readLocal, writeLocal: writeLocal,
+    merge: merge, withDefaults: withDefaults, safeImg: safeImg, validTimeZone: validTimeZone, safeTimeZone: safeTimeZone,
+    loadConfig: loadConfig, readLocal: readLocal, writeLocal: writeLocal,
     zoneParts: zoneParts, zonedToUtc: zonedToUtc, hm: hm, schedule: schedule, dayTimes: dayTimes,
     fmtTime: fmtTime, fmtCountdown: fmtCountdown, hijri: hijri, hijriMonth: hijriMonth, parseTimetable: parseTimetable
   };
