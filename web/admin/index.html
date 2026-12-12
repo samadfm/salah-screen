@@ -34,6 +34,10 @@
 
 <!-- settings -->
 <div id="appView" hidden>
+  <section class="card live">
+    <div class="live-head"><h2>Live preview</h2><span class="help">Shows your changes before you press Save.</span><button class="btn ghost" type="button" id="liveToggle">Hide</button></div>
+    <div class="live-frame" id="liveWrap"><iframe id="liveFrame" title="Screen preview" src="../display/?preview=1" tabindex="-1"></iframe></div>
+  </section>
   <nav class="tabs" id="tabs">
     <button data-tab="general" class="on">General</button>
     <button data-tab="location">Location</button>

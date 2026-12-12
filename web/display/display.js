@@ -40,7 +40,17 @@
     buildSlides(true);
   }
 
+  // Live preview inside the admin console: settings arrive from the parent page, nothing is saved.
+  var previewMode = window.parent !== window && /[?&]preview=1/.test(location.search);
+  if (previewMode) {
+    window.addEventListener('message', function (ev) {
+      if (ev.origin !== location.origin || !ev.data || ev.data.type !== 'salah-preview') return;
+      try { cfg = M.withDefaults(ev.data.cfg); source = 'preview'; minuteKey = ''; dayKey = ''; applyConfig(); } catch (e) { if (window.console) console.error(e); }
+    });
+  }
+
   function reloadConfig() {
+    if (previewMode && source === 'preview') return Promise.resolve();
     return M.loadConfig().then(function (r) {
       if (!r.changed) return;
       cfg = r.cfg; source = r.source;
@@ -453,6 +463,7 @@
   }
   function checkAdhan(now) {
     var a = cfg.adhan;
+    if (previewMode) return;
     if (!a || !a.enabled || !sched) return;
     var t = now.getTime();
     sched.rows.forEach(function (r) {
@@ -483,7 +494,8 @@
 
   reloadConfig().then(function () {
     try { applyConfig(); } catch (e) { if (window.console) console.error(e); }
-    if (cfg.adhan && cfg.adhan.enabled) unlockAdhan();
+    if (cfg.adhan && cfg.adhan.enabled && !previewMode) unlockAdhan();
+    if (previewMode) window.parent.postMessage({ type: 'salah-preview-ready' }, location.origin);
     loop();
     loadWeather(true);
   });

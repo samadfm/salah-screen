@@ -97,6 +97,7 @@
     });
     $('jumuahTimes').value = (Array.isArray(cfg.iqamah.jumuah) ? cfg.iqamah.jumuah : []).join(', ');
     showLogo(); showAdhan();
+    setTimeout(function () { scaleLive(); sendLive(); }, 60);
   }
   function read() {
     Array.prototype.forEach.call(fields(), function (f) {
@@ -109,6 +110,22 @@
     cfg.location.tz = String(cfg.location.tz || '').trim();
     cfg.iqamah.jumuah = $('jumuahTimes').value.split(',').map(function (s) { return s.trim(); }).filter(function (s) { return !!M.hm(s); });
   }
+
+  /* ---------- live preview ---------- */
+  var liveT;
+  function sendLive() {
+    var f = $('liveFrame');
+    if (!f || !f.contentWindow || $('liveWrap').hidden) return;
+    try { read(); } catch (e) { return; }
+    f.contentWindow.postMessage({ type: 'salah-preview', cfg: JSON.parse(JSON.stringify(cfg)) }, location.origin);
+  }
+  function scaleLive() { var w = $('liveWrap'); $('liveFrame').style.transform = 'scale(' + (w.clientWidth / 1280) + ')'; }
+  function queueLive() { clearTimeout(liveT); liveT = setTimeout(sendLive, 300); }
+  $('appView').addEventListener('input', queueLive);
+  $('appView').addEventListener('change', queueLive);
+  window.addEventListener('resize', scaleLive);
+  window.addEventListener('message', function (ev) { if (ev.origin === location.origin && ev.data && ev.data.type === 'salah-preview-ready') { scaleLive(); sendLive(); } });
+  $('liveToggle').onclick = function () { var w = $('liveWrap'); w.hidden = !w.hidden; this.textContent = w.hidden ? 'Show' : 'Hide'; if (!w.hidden) { scaleLive(); sendLive(); } };
 
   /* ---------- save ---------- */
   $('saveBtn').onclick = function () {

@@ -280,7 +280,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		"img-src 'self' data:",
 		"media-src 'self' data:",
 		"connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.github.com",
-		"frame-ancestors 'none'",
+		"frame-ancestors 'self'",
 		"base-uri 'none'",
 		"form-action 'self'",
 	}, "; ")
@@ -288,7 +288,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Frame-Options", "SAMEORIGIN")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
