@@ -69,10 +69,12 @@ type server struct {
 	trustProxy   bool
 	hashTimeout  time.Duration
 	mu           sync.RWMutex
-	cfg          []byte // current config JSON
-	etag         string
+	sites        map[string]*siteData // config JSON per site, "main" is the default site
+	siteList     []siteInfo
+	users        map[string]*userInfo // extra admins, the main admin lives in auth.json
 	sessMu       sync.Mutex
 	sessions     map[string]time.Time
+	sessUser     map[string]string // session token to user name, mainAdmin for the main admin
 	failMu       sync.Mutex
 	fails        map[string]*failInfo
 	setupMu      sync.Mutex
@@ -171,9 +173,15 @@ func newServer(dataDir string, allowedHosts map[string]bool, trustProxy bool) (*
 		trustProxy:   trustProxy,
 		hashTimeout:  2 * time.Second,
 		sessions:     map[string]time.Time{},
+		sessUser:     map[string]string{},
+		sites:        map[string]*siteData{},
+		users:        map[string]*userInfo{},
 		fails:        map[string]*failInfo{},
 	}
 	if err := s.loadConfig(); err != nil {
+		return nil, err
+	}
+	if err := s.loadSitesAndUsers(); err != nil {
 		return nil, err
 	}
 	if !s.hasPassword() {
@@ -211,9 +219,17 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("POST /api/password", s.requireAuth(s.handlePassword))
-	mux.HandleFunc("POST /api/upload", s.requireAuth(s.handleUpload))
-	mux.HandleFunc("GET /api/media", s.requireAuth(s.handleListMedia))
-	mux.HandleFunc("DELETE /api/media/{name}", s.requireAuth(s.handleDeleteMedia))
+	mux.HandleFunc("POST /api/upload", s.requireEditor(s.handleUpload))
+	mux.HandleFunc("GET /api/media", s.requireMain(s.handleListMedia))
+	mux.HandleFunc("DELETE /api/media/{name}", s.requireMain(s.handleDeleteMedia))
+	mux.HandleFunc("GET /api/me", s.requireAuth(s.handleMe))
+	mux.HandleFunc("GET /api/sites", s.requireMain(s.handleListSites))
+	mux.HandleFunc("POST /api/sites", s.requireMain(s.handleCreateSite))
+	mux.HandleFunc("PUT /api/sites/{id}", s.requireMain(s.handleRenameSite))
+	mux.HandleFunc("DELETE /api/sites/{id}", s.requireMain(s.handleDeleteSite))
+	mux.HandleFunc("GET /api/users", s.requireMain(s.handleListUsers))
+	mux.HandleFunc("POST /api/users", s.requireMain(s.handleSaveUser))
+	mux.HandleFunc("DELETE /api/users/{name}", s.requireMain(s.handleDeleteUser))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	return s.hostGuard(securityHeaders(mux))
 }
@@ -313,16 +329,8 @@ func (s *server) loadConfig() error {
 	if !json.Valid(b) {
 		return fmt.Errorf("%s is not valid JSON", s.configPath())
 	}
-	s.setConfig(b)
+	s.setSiteConfig(mainSite, b)
 	return nil
-}
-
-func (s *server) setConfig(b []byte) {
-	sum := sha256.Sum256(b)
-	s.mu.Lock()
-	s.cfg = b
-	s.etag = `"` + hex.EncodeToString(sum[:8]) + `"`
-	s.mu.Unlock()
 }
 
 func validateConfigObject(obj map[string]any) error {
@@ -376,52 +384,6 @@ func validateConfigObject(obj map[string]any) error {
 		}
 	}
 	return nil
-}
-
-func (s *server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
-	b, etag := s.cfg, s.etag
-	s.mu.RUnlock()
-	w.Header().Set("ETag", etag)
-	if r.Header.Get("If-None-Match") == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Write(b)
-}
-
-func (s *server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
-	b, err := io.ReadAll(io.LimitReader(r.Body, maxConfigBytes+1))
-	if err != nil || len(b) > maxConfigBytes {
-		httpError(w, http.StatusRequestEntityTooLarge, "settings are too large")
-		return
-	}
-	var obj map[string]any
-	if err := json.Unmarshal(b, &obj); err != nil || obj == nil {
-		httpError(w, http.StatusBadRequest, "settings must be a JSON object")
-		return
-	}
-	if err := validateConfigObject(obj); err != nil {
-		httpError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	var pretty bytes.Buffer
-	if err := json.Indent(&pretty, b, "", "  "); err != nil {
-		httpError(w, http.StatusBadRequest, "invalid JSON")
-		return
-	}
-	if pretty.Len() > maxConfigBytes {
-		httpError(w, http.StatusRequestEntityTooLarge, "settings are too large")
-		return
-	}
-	if err := writeFileAtomic(s.configPath(), pretty.Bytes(), 0o640); err != nil {
-		httpError(w, http.StatusInternalServerError, "could not save settings")
-		return
-	}
-	s.setConfig(pretty.Bytes())
-	s.pruneOrphanMedia(time.Hour)
-	writeJSON(w, map[string]any{"ok": true})
 }
 
 func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -500,6 +462,7 @@ func validNewPassword(pw string) error {
 }
 
 type credentials struct {
+	Username    string `json:"username"`
 	Password    string `json:"password"`
 	NewPassword string `json:"newPassword"`
 	SetupCode   string `json:"setupCode"`
@@ -574,7 +537,7 @@ func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	s.setupCode = ""
 	s.clearFails(ip)
 	s.clearFails(globalSetupKey)
-	s.startSession(w, r)
+	s.startSession(w, r, mainAdmin)
 	writeJSON(w, map[string]any{"ok": true})
 }
 
@@ -598,18 +561,19 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusUnauthorized, "wrong password")
 		return
 	}
-	ok, err := s.checkPassword(c.Password)
+	user := normalUser(c.Username)
+	ok, err := s.checkUserPassword(user, c.Password)
 	if errors.Is(err, errHashBusy) {
 		httpError(w, http.StatusServiceUnavailable, "server is busy, please try again")
 		return
 	}
 	if !ok {
 		s.recordFail(ip)
-		httpError(w, http.StatusUnauthorized, "wrong password")
+		httpError(w, http.StatusUnauthorized, "wrong user name or password")
 		return
 	}
 	s.clearFails(ip)
-	s.startSession(w, r)
+	s.startSession(w, r, user)
 	writeJSON(w, map[string]any{"ok": true})
 }
 
@@ -621,6 +585,7 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(cookieName); err == nil {
 		s.sessMu.Lock()
 		delete(s.sessions, c.Value)
+		delete(s.sessUser, c.Value)
 		s.sessMu.Unlock()
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -646,7 +611,8 @@ func (s *server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusUnauthorized, "current password is wrong")
 		return
 	}
-	ok, err := s.checkPassword(c.Password)
+	user := s.sessionUser(r)
+	ok, err := s.checkUserPassword(user, c.Password)
 	if errors.Is(err, errHashBusy) {
 		httpError(w, http.StatusServiceUnavailable, "server is busy, please try again")
 		return
@@ -660,6 +626,17 @@ func (s *server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if user != mainAdmin {
+		if err := s.setUserPassword(user, c.NewPassword); err != nil {
+			httpError(w, http.StatusInternalServerError, "could not save password")
+			return
+		}
+		s.clearFails(ip)
+		s.endSessionsOf(user)
+		s.startSession(w, r, user)
+		writeJSON(w, map[string]any{"ok": true})
+		return
+	}
 	if err := s.savePassword(c.NewPassword); err != nil {
 		if errors.Is(err, errHashBusy) {
 			httpError(w, http.StatusServiceUnavailable, "server is busy, please try again")
@@ -671,8 +648,9 @@ func (s *server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	s.clearFails(ip)
 	s.sessMu.Lock()
 	s.sessions = map[string]time.Time{} // sign out everywhere
+	s.sessUser = map[string]string{}
 	s.sessMu.Unlock()
-	s.startSession(w, r)
+	s.startSession(w, r, mainAdmin)
 	writeJSON(w, map[string]any{"ok": true})
 }
 
@@ -696,12 +674,13 @@ func isLoopbackRemote(remoteAddr string) bool {
 	return err == nil && addr.IsLoopback()
 }
 
-func (s *server) startSession(w http.ResponseWriter, r *http.Request) {
+func (s *server) startSession(w http.ResponseWriter, r *http.Request, user string) {
 	tok := randomHex(32)
 	exp := time.Now().Add(sessionTTL)
 	s.sessMu.Lock()
 	if old, err := r.Cookie(cookieName); err == nil {
 		delete(s.sessions, old.Value)
+		delete(s.sessUser, old.Value)
 	}
 	if len(s.sessions) >= maxActiveSession {
 		var oldestKey string
@@ -713,9 +692,11 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request) {
 		}
 		if oldestKey != "" {
 			delete(s.sessions, oldestKey)
+			delete(s.sessUser, oldestKey)
 		}
 	}
 	s.sessions[tok] = exp
+	s.sessUser[tok] = user
 	s.sessMu.Unlock()
 	http.SetCookie(w, &http.Cookie{
 		Name: cookieName, Value: tok, Path: "/", HttpOnly: true,
@@ -734,6 +715,7 @@ func (s *server) validSession(r *http.Request) bool {
 	exp, ok := s.sessions[c.Value]
 	if !ok || time.Now().After(exp) {
 		delete(s.sessions, c.Value)
+		delete(s.sessUser, c.Value)
 		return false
 	}
 	return true
@@ -837,6 +819,7 @@ func (s *server) sweep(now time.Time) {
 	for k, exp := range s.sessions {
 		if now.After(exp) {
 			delete(s.sessions, k)
+			delete(s.sessUser, k)
 		}
 	}
 	s.sessMu.Unlock()
@@ -928,9 +911,7 @@ func imageDimensions(mime string, data []byte) (int, int, error) {
 
 // pruneOrphanMedia removes uploaded images older than minAge that are not referenced in config.json.
 func (s *server) pruneOrphanMedia(minAge time.Duration) {
-	s.mu.RLock()
-	cfg := s.cfg
-	s.mu.RUnlock()
+	cfg := s.allConfigBytes()
 	entries, err := os.ReadDir(s.mediaDir())
 	if err != nil {
 		return

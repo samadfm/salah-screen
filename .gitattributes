@@ -3,3 +3,4 @@
 *.service text eol=lf
 *.bat text eol=crlf
 *.png binary
+*.mp3 binary

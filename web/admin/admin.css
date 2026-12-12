@@ -45,3 +45,7 @@ code{background:var(--bg);padding:2px 5px;border-radius:4px;font-size:.85em;word
 .live-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.live-head h2{margin:0}.live-head .btn{margin-left:auto}
 .live-frame{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border:1px solid var(--line);border-radius:8px;margin-top:10px;background:#000}
 .live-frame iframe{position:absolute;top:0;left:0;width:1280px;height:720px;border:0;transform-origin:0 0;pointer-events:none}
+
+.sitebar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.sitebar label{margin:0;display:flex;align-items:center;gap:8px}.sitebar .btn{margin-left:auto}
+.adm-row{border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0}.adm-row b{margin-right:8px}.adm-row code{word-break:break-all;font-size:12px}
+.adm-row .row-btns{margin-top:6px}.adm-row select{width:auto}

@@ -2,10 +2,65 @@
 # Installs the Salah Screen server on Raspberry Pi OS, Ubuntu or Debian.
 # Usage: curl -fsSL https://raw.githubusercontent.com/samadfm/salah-screen/main/install/install-linux.sh | sudo bash
 # Add --kiosk to also show the display full screen on this device at boot.
+# Add --screen URL to only show a site from a central server, without installing a server here.
 set -euo pipefail
 REPO="${SALAH_REPO:-samadfm/salah-screen}"
 [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "Invalid SALAH_REPO"; exit 1; }
 [ "$(id -u)" -eq 0 ] || { echo "Please run with sudo"; exit 1; }
+# setup_kiosk URL EXTRA_FLAGS: show URL full screen on this device at every boot.
+setup_kiosk() {
+  local KURL="$1" EXTRA="$2" KUSER PW_LINE KHOME BROWSER
+  KUSER="${SUDO_USER:-}"
+  if [ -z "$KUSER" ] || [ "$KUSER" = "root" ]; then
+    if getent passwd pi >/dev/null 2>&1; then KUSER="pi"
+    else echo "Skipping kiosk setup: run as sudo from your desktop user account so autologin knows which user to start." >&2; return 0
+    fi
+  fi
+  PW_LINE="$(getent passwd "$KUSER" || true)"
+  [ -n "$PW_LINE" ] || { echo "User $KUSER does not exist, skipping kiosk setup." >&2; return 0; }
+  KHOME="$(printf '%s\n' "$PW_LINE" | cut -d: -f6)"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -y
+  apt-get install -y --no-install-recommends xserver-xorg xinit x11-xserver-utils openbox unclutter
+  apt-get install -y chromium-browser || apt-get install -y chromium
+  BROWSER="$(command -v chromium-browser || command -v chromium)"
+  mkdir -p /etc/systemd/system/getty@tty1.service.d
+  printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin %s --noclear %%I $TERM\n' "$KUSER" > /etc/systemd/system/getty@tty1.service.d/autologin.conf
+  grep -q salah-kiosk "$KHOME/.bash_profile" 2>/dev/null || cat >> "$KHOME/.bash_profile" <<'P'
+# salah-kiosk: start the screen on the physical display only
+if [ -z "${DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then exec startx; fi
+P
+  cat > "$KHOME/.xinitrc" <<'X'
+#!/bin/sh
+xset s off; xset s noblank; xset -dpms
+unclutter -idle 0.5 -root &
+openbox &
+while true; do
+  "$SALAH_BROWSER" --kiosk $SALAH_EXTRA --noerrdialogs --disable-infobars --disable-session-crashed-bubble --no-first-run --autoplay-policy=no-user-gesture-required --check-for-update-interval=31536000 "$SALAH_URL"
+  sleep 3
+done
+X
+  sed -i "2i SALAH_BROWSER='$BROWSER'\nSALAH_URL='$KURL'\nSALAH_EXTRA='$EXTRA'" "$KHOME/.xinitrc"
+  chmod 755 "$KHOME/.xinitrc"
+  chown "$KUSER":"$KUSER" "$KHOME/.xinitrc" "$KHOME/.bash_profile"
+  systemctl daemon-reload
+  echo "Kiosk ready for user $KUSER. Reboot to start: sudo reboot"
+}
+
+# Screen only: no server here, show a site from a central Salah Screen server.
+# Usage: curl -fsSL .../install-linux.sh | sudo bash -s -- --screen "http://SERVER:8080/display/?site=SITE"
+SCREEN_URL=""
+ARGS=("$@")
+for i in "${!ARGS[@]}"; do
+  if [ "${ARGS[$i]}" = "--screen" ]; then SCREEN_URL="${ARGS[$((i+1))]:-}"; fi
+done
+if [ -n "$SCREEN_URL" ]; then
+  URL_RE='^https?://[][A-Za-z0-9._:/-]+([?]site=[a-z0-9][a-z0-9-]{0,39})?$'
+  [[ "$SCREEN_URL" =~ $URL_RE ]] || { echo "Invalid screen URL. Example: http://192.168.1.20:8080/display/?site=masjid-al-noor" >&2; exit 1; }
+  setup_kiosk "$SCREEN_URL" ""
+  exit 0
+fi
+
 case "$(uname -m)" in
   x86_64) ARCH=amd64;; aarch64|arm64) ARCH=arm64;; armv7l|armv6l) ARCH=armv7;; *) echo "Unsupported CPU $(uname -m)"; exit 1;;
 esac
@@ -119,40 +174,5 @@ echo "Installed. Display: http://$IP:8080/display/   Admin: http://$IP:8080/admi
 echo "Setup code for the first login: $(cat /var/lib/salah-screen/setup-code.txt 2>/dev/null || echo 'see: journalctl -u salah-screen')"
 
 if [[ " $* " == *" --kiosk "* ]]; then
-  KUSER="${SUDO_USER:-}"
-  if [ -z "$KUSER" ] || [ "$KUSER" = "root" ]; then
-    if getent passwd pi >/dev/null 2>&1; then KUSER="pi"
-    else echo "Skipping kiosk setup: run as sudo from your desktop user account so autologin knows which user to start." >&2; exit 0
-    fi
-  fi
-  PW_LINE="$(getent passwd "$KUSER" || true)"
-  [ -n "$PW_LINE" ] || { echo "User $KUSER does not exist, skipping kiosk setup." >&2; exit 0; }
-  KHOME="$(printf '%s\n' "$PW_LINE" | cut -d: -f6)"
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -y
-  apt-get install -y --no-install-recommends xserver-xorg xinit x11-xserver-utils openbox unclutter
-  apt-get install -y chromium-browser || apt-get install -y chromium
-  BROWSER="$(command -v chromium-browser || command -v chromium)"
-  mkdir -p /etc/systemd/system/getty@tty1.service.d
-  printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin %s --noclear %%I $TERM\n' "$KUSER" > /etc/systemd/system/getty@tty1.service.d/autologin.conf
-  grep -q salah-kiosk "$KHOME/.bash_profile" 2>/dev/null || cat >> "$KHOME/.bash_profile" <<'P'
-# salah-kiosk: start the screen on the physical display only
-if [ -z "${DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then exec startx; fi
-P
-  cat > "$KHOME/.xinitrc" <<'X'
-#!/bin/sh
-SALAH_URL='http://localhost:8080/display/'
-xset s off; xset s noblank; xset -dpms
-unclutter -idle 0.5 -root &
-openbox &
-while true; do
-  "$SALAH_BROWSER" --kiosk --incognito --noerrdialogs --disable-infobars --no-first-run --check-for-update-interval=31536000 "$SALAH_URL"
-  sleep 3
-done
-X
-  sed -i "2i SALAH_BROWSER='$BROWSER'" "$KHOME/.xinitrc"
-  chmod 755 "$KHOME/.xinitrc"
-  chown "$KUSER":"$KUSER" "$KHOME/.xinitrc" "$KHOME/.bash_profile"
-  systemctl daemon-reload
-  echo "Kiosk ready for user $KUSER. Reboot to start: sudo reboot"
+  setup_kiosk "http://localhost:8080/display/" "--incognito"
 fi

@@ -14,7 +14,8 @@ fi
 PW_LINE="$(getent passwd "$KUSER" || true)"
 [ -n "$PW_LINE" ] || { echo "User $KUSER does not exist. Pass an existing username, for example: sudo bash kiosk-linux.sh <username>" >&2; exit 1; }
 KHOME="$(printf '%s\n' "$PW_LINE" | cut -d: -f6)"
-[[ "$URL" =~ ^https?://[A-Za-z0-9._:\[\]/-]+$ ]] || { echo "Invalid display URL: $URL" >&2; exit 1; }
+URL_RE='^https?://[][A-Za-z0-9._:/-]+([?]site=[a-z0-9][a-z0-9-]{0,39})?$'
+[[ "$URL" =~ $URL_RE ]] || { echo "Invalid display URL: $URL" >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 apt-get install -y --no-install-recommends xserver-xorg xinit x11-xserver-utils openbox unclutter

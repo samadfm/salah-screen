@@ -51,7 +51,7 @@
 
   function reloadConfig() {
     if (previewMode && source === 'preview') return Promise.resolve();
-    return M.loadConfig().then(function (r) {
+    return M.loadConfig(M.siteFromUrl()).then(function (r) {
       if (!r.changed) return;
       cfg = r.cfg; source = r.source;
       applyConfig();

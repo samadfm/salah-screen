@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   var M = window.SalahScreen, cfg = M.withDefaults(null), serverMode = false, serverVersion = '';
+  var me = null, site = 'main', perm = 'edit';
   function $(id) { return document.getElementById(id); }
   function api(method, url, body) {
     return fetch('../api/' + url, {
@@ -42,7 +43,7 @@
     var setup = kind === 'setup';
     $('authTitle').textContent = setup ? 'Create the admin password' : 'Log in';
     $('authHelp').textContent = setup ? 'Enter the 12 digit setup code shown in the server log (also in data/setup-code.txt), then choose a password of 10 or more characters.' : '';
-    $('codeRow').hidden = !setup; $('pw2Row').hidden = !setup;
+    $('codeRow').hidden = !setup; $('pw2Row').hidden = !setup; $('userRow').hidden = setup;
     $('pw').autocomplete = setup ? 'new-password' : 'current-password';
     $('authBtn').textContent = setup ? 'Create password' : 'Log in';
     $('authForm').onsubmit = function (e) {
@@ -51,7 +52,7 @@
       if (setup) {
         if ($('pw').value !== $('pw2').value) { $('authErr').textContent = 'The passwords do not match'; return; }
         p = api('POST', 'setup', { setupCode: $('setupCode').value, newPassword: $('pw').value });
-      } else p = api('POST', 'login', { password: $('pw').value });
+      } else p = api('POST', 'login', { username: $('user').value, password: $('pw').value });
       p.then(function () { $('authView').hidden = true; start(); }).catch(function (er) { $('authErr').textContent = er.message; });
     };
   }
@@ -59,10 +60,97 @@
   function start() {
     $('appView').hidden = false;
     $('logoutBtn').hidden = !serverMode;
-    if (serverMode) checkUpdate(serverVersion);
-    var load = serverMode ? fetch('../api/config', { cache: 'no-store' }).then(function (r) { return r.json(); }) : Promise.resolve(M.readLocal());
-    load.then(function (j) { cfg = M.withDefaults(j); buildDynamic(); fill(); renderSlides(); preview(); });
+    if (!serverMode) { cfg = M.withDefaults(M.readLocal()); buildDynamic(); fill(); renderSlides(); preview(); return; }
+    api('GET', 'me').then(function (j) {
+      me = j;
+      if (me.main) checkUpdate(serverVersion);
+      var sites = me.sites || [], saved = '';
+      try { saved = localStorage.getItem('salahscreen.adminSite') || ''; } catch (e) { }
+      site = sites.some(function (x) { return x.id === saved; }) ? saved : (sites[0] ? sites[0].id : 'main');
+      var sel = $('siteSel'); sel.textContent = '';
+      sites.forEach(function (x) { var o = document.createElement('option'); o.value = x.id; o.textContent = x.name + (x.perm === 'view' ? ' (view only)' : ''); sel.appendChild(o); });
+      sel.value = site;
+      $('siteBar').hidden = !(me.main || sites.length > 1);
+      $('sitesTabBtn').hidden = !me.main;
+      if (!sites.length) { msg('No site has been shared with you yet. Ask the main admin.', true); return; }
+      loadSite();
+    }).catch(function (e) { msg(e.message, true); showAuth('login'); });
   }
+  function siteQ() { return site === 'main' ? '' : '?site=' + encodeURIComponent(site); }
+  function loadSite() {
+    var x = (me.sites || []).filter(function (v) { return v.id === site; })[0];
+    perm = x ? x.perm : 'view';
+    $('saveBtn').disabled = perm !== 'edit';
+    $('sitePerm').textContent = perm === 'edit' ? '' : 'You can view this site but not change it.';
+    $('screenLink').href = $('openDisp').href = '../display/' + siteQ();
+    fetch('../api/config' + siteQ(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+      cfg = M.withDefaults(j); buildDynamic(); fill(); renderSlides(); preview();
+      msg(perm === 'edit' ? '' : 'View only: you cannot save changes to this site.', perm !== 'edit');
+    });
+  }
+  $('siteSel').onchange = function () {
+    site = this.value;
+    try { localStorage.setItem('salahscreen.adminSite', site); } catch (e) { }
+    loadSite();
+  };
+
+  /* ---------- sites and admins (main admin) ---------- */
+  function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+  function btn(text, fn, ghost) { var b = el('button', text, ghost ? 'btn ghost' : 'btn'); b.type = 'button'; b.onclick = fn; return b; }
+  function screenUrl(id) { return location.origin + '/display/' + (id === 'main' ? '' : '?site=' + id); }
+  function permSelect(val) {
+    var sel = document.createElement('select');
+    [['', 'No access'], ['view', 'View'], ['edit', 'Edit']].forEach(function (o) { var op = el('option', o[1]); op.value = o[0]; sel.appendChild(op); });
+    sel.value = val || ''; return sel;
+  }
+  function refreshMe() { return api('GET', 'me').then(function (j) { me = j; var keep = site; var sel = $('siteSel'); sel.textContent = ''; (me.sites || []).forEach(function (x) { var o = el('option', x.name); o.value = x.id; sel.appendChild(o); }); sel.value = keep; if (sel.value !== keep) { site = 'main'; sel.value = 'main'; loadSite(); } }); }
+  function renderAdmin() {
+    if (!me || !me.main) return;
+    Promise.all([api('GET', 'sites'), api('GET', 'users')]).then(function (r) {
+      var sites = r[0].sites || [], users = r[1].users || [];
+      var sl = $('siteList'); sl.textContent = '';
+      sites.forEach(function (x) {
+        var row = el('div', null, 'adm-row');
+        row.appendChild(el('b', x.name)); row.appendChild(el('span', x.id, 'help'));
+        var link = el('a', screenUrl(x.id)); link.href = screenUrl(x.id); link.target = '_blank'; link.rel = 'noopener';
+        var p1 = el('p', 'Screen link: '); p1.appendChild(link); row.appendChild(p1);
+        var p2 = el('p', 'Linux screen command: '); p2.appendChild(el('code', 'curl -fsSL https://raw.githubusercontent.com/samadfm/salah-screen/main/install/install-linux.sh | sudo bash -s -- --screen "' + screenUrl(x.id) + '"')); row.appendChild(p2);
+        var b = el('div', null, 'row-btns');
+        b.appendChild(btn('Rename', function () { var n = prompt('New name for ' + x.name, x.name); if (!n) return; api('PUT', 'sites/' + x.id, { name: n }).then(function () { renderAdmin(); refreshMe(); }).catch(function (e) { msg(e.message, true); }); }, true));
+        if (x.id !== 'main') b.appendChild(btn('Delete', function () { if (!confirm('Delete ' + x.name + ' and all its settings? Screens showing it will keep their last copy until restarted.')) return; api('DELETE', 'sites/' + x.id).then(function () { renderAdmin(); refreshMe(); }).catch(function (e) { msg(e.message, true); }); }, true));
+        row.appendChild(b); sl.appendChild(row);
+      });
+      var ul = $('userList'); ul.textContent = '';
+      if (!users.length) ul.appendChild(el('p', 'No other admins yet.', 'help'));
+      users.forEach(function (u) {
+        var row = el('div', null, 'adm-row'), sels = {};
+        row.appendChild(el('b', u.name));
+        var g = el('div', null, 'grid3');
+        sites.forEach(function (x) { var l = el('label', x.name + ' '); sels[x.id] = permSelect(u.sites && u.sites[x.id]); l.appendChild(sels[x.id]); g.appendChild(l); });
+        row.appendChild(g);
+        var pw = document.createElement('input'); pw.type = 'password'; pw.placeholder = 'New password (leave empty to keep)'; pw.autocomplete = 'new-password';
+        var pl = el('label', 'Password '); pl.appendChild(pw); row.appendChild(pl);
+        var b = el('div', null, 'row-btns');
+        b.appendChild(btn('Save', function () {
+          var perms = {}; Object.keys(sels).forEach(function (k) { if (sels[k].value) perms[k] = sels[k].value; });
+          api('POST', 'users', { name: u.name, password: pw.value, sites: perms }).then(function () { msg('Admin ' + u.name + ' saved.'); renderAdmin(); }).catch(function (e) { msg(e.message, true); });
+        }));
+        b.appendChild(btn('Delete', function () { if (!confirm('Delete admin ' + u.name + '?')) return; api('DELETE', 'users/' + encodeURIComponent(u.name)).then(function () { renderAdmin(); }).catch(function (e) { msg(e.message, true); }); }, true));
+        row.appendChild(b); ul.appendChild(row);
+      });
+      var ns = $('newUserSites'); ns.textContent = '';
+      sites.forEach(function (x) { var l = el('label', x.name + ' '); var sel = permSelect(''); sel.dataset.site = x.id; l.appendChild(sel); ns.appendChild(l); });
+    }).catch(function (e) { msg(e.message, true); });
+  }
+  $('addSiteBtn').onclick = function () {
+    var n = $('newSiteName').value.trim(); if (!n) return;
+    api('POST', 'sites', { name: n }).then(function (j) { $('newSiteName').value = ''; msg('Site added. Pick it at the top of the page to set its location and times.'); renderAdmin(); refreshMe(); }).catch(function (e) { msg(e.message, true); });
+  };
+  $('addUserBtn').onclick = function () {
+    var perms = {};
+    Array.prototype.forEach.call($('newUserSites').querySelectorAll('select'), function (sel) { if (sel.value) perms[sel.dataset.site] = sel.value; });
+    api('POST', 'users', { name: $('newUser').value, password: $('newUserPw').value, sites: perms }).then(function () { $('newUser').value = ''; $('newUserPw').value = ''; msg('Admin added.'); renderAdmin(); }).catch(function (e) { msg(e.message, true); });
+  };
 
   /* ---------- tabs ---------- */
   $('tabs').addEventListener('click', function (e) {
@@ -70,6 +158,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.classList.toggle('on', b.dataset.tab === t); });
     Array.prototype.forEach.call(document.querySelectorAll('section.tab'), function (s) { s.hidden = s.dataset.tab !== t; });
     if (t === 'times') { read(); preview(); }
+    if (t === 'sites') renderAdmin();
   });
 
   /* ---------- generated fields ---------- */
@@ -91,6 +180,7 @@
 
   function fields() { return document.querySelectorAll('#appView [data-path]'); }
   function fill() {
+    if (!cfg.location.tz) { try { cfg.location.tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { } }
     Array.prototype.forEach.call(fields(), function (f) {
       var v = getPath(cfg, f.dataset.path);
       if (f.type === 'checkbox') f.checked = !!v; else f.value = v == null ? '' : v;
@@ -134,11 +224,16 @@
       msg('Enter a valid IANA time zone such as Pacific/Auckland or Europe/London.', true);
       return;
     }
+    if (Number(cfg.location.lat) === 0 && Number(cfg.location.lon) === 0) {
+      msg('Set the location of this site first in the Location tab, so the prayer times are right.', true);
+      return;
+    }
     if (!isFinite(cfg.location.lat) || cfg.location.lat < -90 || cfg.location.lat > 90 || !isFinite(cfg.location.lon) || cfg.location.lon < -180 || cfg.location.lon > 180) {
       msg('Latitude must be between -90 and 90, and longitude between -180 and 180.', true);
       return;
     }
-    var p = serverMode ? api('PUT', 'config', cfg) : Promise.resolve(M.writeLocal(cfg));
+    if (serverMode && perm !== 'edit') { msg('View only: you cannot save changes to this site.', true); return; }
+    var p = serverMode ? api('PUT', 'config' + siteQ(), cfg) : Promise.resolve(M.writeLocal(cfg));
     p.then(function () { msg('Saved. The screen updates within 1 minute.'); preview(); }).catch(function (e) { msg(e.message, true); if (/log in/.test(e.message)) showAuth('login'); });
   };
   $('logoutBtn').onclick = function () { api('POST', 'logout', {}).then(function () { location.reload(); }); };

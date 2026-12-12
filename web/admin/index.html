@@ -12,7 +12,7 @@
 <header class="bar">
   <div class="title">Salah Screen <span id="ver"></span></div>
   <div class="actions">
-    <a href="../display/" target="_blank" rel="noopener" class="btn ghost">Open display</a>
+    <a href="../display/" id="openDisp" target="_blank" rel="noopener" class="btn ghost">Open display</a>
     <button id="logoutBtn" class="btn ghost" hidden>Log out</button>
   </div>
 </header>
@@ -25,6 +25,7 @@
   <p id="authHelp" class="help"></p>
   <form id="authForm">
     <label id="codeRow" hidden>Setup code <input id="setupCode" inputmode="numeric" autocomplete="one-time-code"></label>
+    <label id="userRow">User name (leave empty for the main admin) <input id="user" autocomplete="username" autocapitalize="none" maxlength="32"></label>
     <label id="pwRow">Password <input id="pw" type="password" autocomplete="current-password"></label>
     <label id="pw2Row" hidden>Repeat password <input id="pw2" type="password" autocomplete="new-password"></label>
     <button class="btn" type="submit" id="authBtn">Log in</button>
@@ -34,6 +35,11 @@
 
 <!-- settings -->
 <div id="appView" hidden>
+  <section class="card sitebar" id="siteBar" hidden>
+    <label>Site <select id="siteSel"></select></label>
+    <span id="sitePerm" class="help"></span>
+    <a id="screenLink" class="btn ghost" target="_blank" rel="noopener" href="../display/">Open this screen</a>
+  </section>
   <section class="card live">
     <div class="live-head"><h2>Live preview</h2><span class="help">Shows your changes before you press Save.</span><button class="btn ghost" type="button" id="liveToggle">Hide</button></div>
     <div class="live-frame" id="liveWrap"><iframe id="liveFrame" title="Screen preview" src="../display/?preview=1" tabindex="-1"></iframe></div>
@@ -46,6 +52,7 @@
     <button data-tab="display">Screen</button>
     <button data-tab="slides">Slides</button>
     <button data-tab="security">Backup and security</button>
+    <button data-tab="sites" id="sitesTabBtn" hidden>Sites and admins</button>
   </nav>
 
   <section class="card tab" data-tab="general">
@@ -177,6 +184,25 @@
     <p class="help">Slides rotate in the right hand panel. Use them for Quran verses and hadith with their reference, announcements, events, Zakat and donation details with a QR code image, or posters such as Hajj and Umrah packages. Each slide can run on chosen days and dates only.</p>
     <div class="row-btns"><button class="btn" type="button" id="addText">Add text slide</button><button class="btn" type="button" id="addImage">Add image slide</button></div>
     <div id="slideList"></div>
+  </section>
+
+  <section class="card tab" data-tab="sites" hidden>
+    <h2>Sites</h2>
+    <p class="help">Each site is one masjid or one place with its own location, prayer times, Iqamah, slides and Adhan. Pick a site at the top of this page to change its settings. Every screen shows one site through its screen link.</p>
+    <div id="siteList"></div>
+    <div class="row-btns"><input id="newSiteName" placeholder="Name of the new site, for example Masjid Al Noor" maxlength="80"><button class="btn" type="button" id="addSiteBtn">Add site</button></div>
+    <h3>Put a screen on a site</h3>
+    <p class="help">Raspberry Pi, Ubuntu or Debian: run the Linux command shown for the site on the screen device. It sets up a full screen browser that starts at boot, with no server on that device. Windows: download windows-screen.bat from the releases page, put the screen link in it and double click it. Smart TV, tablet or Android box: open the screen link in its browser.</p>
+    <h2>Admins</h2>
+    <p class="help">You are the main admin and can change every site. Add an admin for a masjid only if they need one, and give them Edit or View for the sites they may use. They log in with their user name and password.</p>
+    <div id="userList"></div>
+    <h3>Add an admin</h3>
+    <div class="grid2">
+      <label>User name <input id="newUser" maxlength="32" autocapitalize="none" placeholder="for example alnoor"></label>
+      <label>Password (10 or more characters) <input id="newUserPw" type="password" autocomplete="new-password"></label>
+    </div>
+    <div id="newUserSites" class="grid3"></div>
+    <button class="btn" type="button" id="addUserBtn">Add admin</button>
   </section>
 
   <section class="card tab" data-tab="security" hidden>

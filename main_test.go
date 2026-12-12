@@ -406,3 +406,75 @@ func TestAudioUploads(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiSitePermissions(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.handler()
+	do := func(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "http://localhost:8080"+path, strings.NewReader(body))
+		req.Header.Set("X-Salah-Screen", "1")
+		if c != nil {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	main := do("POST", "/api/setup", `{"setupCode":"`+s.setupCode+`","newPassword":"adminPassword123"}`, nil).Result().Cookies()[0]
+	rec := do("POST", "/api/sites", `{"name":"Masjid Al Noor"}`, main)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"masjid-al-noor"`) {
+		t.Fatalf("create site: %d %s", rec.Code, rec.Body.String())
+	}
+	if r := do("POST", "/api/users", `{"name":"noor","password":"noorPassword1","sites":{"masjid-al-noor":"edit","main":"view","ghost":"edit"}}`, main); r.Code != 200 {
+		t.Fatalf("create user: %d %s", r.Code, r.Body.String())
+	}
+	if r := do("POST", "/api/users", `{"name":"admin","password":"noorPassword1"}`, main); r.Code != 400 {
+		t.Fatalf("admin name must be reserved, got %d", r.Code)
+	}
+	if r := do("POST", "/api/login", `{"username":"noor","password":"wrong-password"}`, nil); r.Code != 401 {
+		t.Fatalf("wrong password: %d", r.Code)
+	}
+	lr := do("POST", "/api/login", `{"username":"Noor","password":"noorPassword1"}`, nil)
+	if lr.Code != 200 {
+		t.Fatalf("user login: %d %s", lr.Code, lr.Body.String())
+	}
+	user := lr.Result().Cookies()[0]
+	me := do("GET", "/api/me", "", user).Body.String()
+	if !strings.Contains(me, `"main":false`) || !strings.Contains(me, `"perm":"view"`) || strings.Contains(me, "ghost") {
+		t.Fatalf("me: %s", me)
+	}
+	if r := do("PUT", "/api/config?site=main", `{}`, user); r.Code != 403 {
+		t.Fatalf("view only user changed main: %d", r.Code)
+	}
+	if r := do("PUT", "/api/config?site=masjid-al-noor", `{"site":{"name":"Al Noor"}}`, user); r.Code != 200 {
+		t.Fatalf("editor save: %d %s", r.Code, r.Body.String())
+	}
+	if r := do("GET", "/api/config?site=masjid-al-noor", "", nil); !strings.Contains(r.Body.String(), "Al Noor") {
+		t.Fatalf("public site config: %s", r.Body.String())
+	}
+	if r := do("GET", "/api/config?site=nope", "", nil); r.Code != 404 {
+		t.Fatalf("unknown site: %d", r.Code)
+	}
+	for _, p := range []string{"/api/sites", "/api/users"} {
+		if r := do("POST", p, `{"name":"x-site","password":"abcdefghijk"}`, user); r.Code != 403 {
+			t.Fatalf("site admin reached %s: %d", p, r.Code)
+		}
+	}
+	if r := do("DELETE", "/api/sites/main", "", main); r.Code != 400 {
+		t.Fatalf("main site deleted: %d", r.Code)
+	}
+	if r := do("DELETE", "/api/users/noor", "", main); r.Code != 200 {
+		t.Fatalf("delete user: %d", r.Code)
+	}
+	if r := do("GET", "/api/me", "", user); r.Code != 401 {
+		t.Fatalf("deleted user still logged in: %d", r.Code)
+	}
+	// reload from disk keeps sites
+	s2, err := newServer(s.dataDir, nil, false)
+	if err != nil || !s2.siteExists("masjid-al-noor") {
+		t.Fatalf("site not persisted: %v", err)
+	}
+}

@@ -84,23 +84,30 @@
 
   /* ---------- settings storage: server first, this browser as fallback ---------- */
   var LS_KEY = 'salahscreen.config';
-  function readLocal() { try { return JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch (e) { return null; } }
-  function writeLocal(cfg) { try { localStorage.setItem(LS_KEY, JSON.stringify(cfg)); } catch (e) { } }
+  // A screen picks its site with ?site=<id>; without it the main site is shown.
+  function siteFromUrl() {
+    var m = /[?&]site=([a-z0-9][a-z0-9-]{0,39})(?:&|$)/.exec(location.search);
+    return m ? m[1] : '';
+  }
+  function lsKey(site) { return site && site !== 'main' ? LS_KEY + '.' + site : LS_KEY; }
+  function readLocal(site) { try { return JSON.parse(localStorage.getItem(lsKey(site)) || 'null'); } catch (e) { return null; } }
+  function writeLocal(cfg, site) { try { localStorage.setItem(lsKey(site), JSON.stringify(cfg)); } catch (e) { } }
 
-  // Returns {cfg, source: 'server'|'cache'|'local'|'default', changed}
+  // Load settings from the server, falling back to the last copy kept in this browser.
   var lastEtag = null;
-  function loadConfig() {
+  function loadConfig(site) {
     var headers = lastEtag ? { 'If-None-Match': lastEtag } : {};
-    return fetch('../api/config', { headers: headers, cache: 'no-store' }).then(function (r) {
+    var url = '../api/config' + (site ? '?site=' + encodeURIComponent(site) : '');
+    return fetch(url, { headers: headers, cache: 'no-store' }).then(function (r) {
       if (r.status === 304) return { cfg: null, source: 'server', changed: false };
       if (!r.ok) throw new Error('no server');
       lastEtag = r.headers.get('ETag');
       return r.json().then(function (j) {
-        writeLocal(j);
+        writeLocal(j, site);
         return { cfg: withDefaults(j), source: 'server', changed: true };
       });
     }).catch(function () {
-      var l = readLocal();
+      var l = readLocal(site);
       return { cfg: withDefaults(l), source: l ? 'local' : 'default', changed: true };
     });
   }
@@ -288,7 +295,7 @@
   global.SalahScreen = {
     PRAYERS: PRAYERS, SALAH: SALAH, DEFAULTS: DEFAULTS, MASJID_PRESET: MASJID_PRESET,
     merge: merge, withDefaults: withDefaults, safeImg: safeImg, safeAudio: safeAudio, validTimeZone: validTimeZone, safeTimeZone: safeTimeZone,
-    loadConfig: loadConfig, readLocal: readLocal, writeLocal: writeLocal,
+    loadConfig: loadConfig, siteFromUrl: siteFromUrl, readLocal: readLocal, writeLocal: writeLocal,
     zoneParts: zoneParts, zonedToUtc: zonedToUtc, hm: hm, schedule: schedule, dayTimes: dayTimes,
     fmtTime: fmtTime, fmtCountdown: fmtCountdown, hijri: hijri, hijriMonth: hijriMonth, parseTimetable: parseTimetable
   };

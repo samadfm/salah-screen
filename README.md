@@ -107,6 +107,21 @@ Download `salah-screen-macos-arm64` (Apple silicon) or `salah-screen-macos-amd64
 
 Every screen picks up the change within 1 minute.
 
+## Several masjids on one server
+
+One Salah Screen server can run many sites, for example all the masjids of a community, on a PC, a Raspberry Pi or a cloud server.
+
+1. Log in to the admin console as the main admin and open the Sites and admins tab.
+2. Add a site for each masjid. A new site starts in masjid mode with the location of the main site, and you can change everything for it.
+3. Pick the site at the top of the admin page to set its location, Iqamah, Jumu'ah, slides and Adhan.
+4. If a masjid wants its own admin, add one and give it Edit or View for that site only. The main admin can always change every site.
+5. Put each screen on its site with the screen link shown for the site:
+   * Raspberry Pi, Ubuntu or Debian: run the Linux screen command shown for the site. It installs only a full screen browser that starts at boot, no server.
+   * Windows: download windows-screen.bat from the releases page, put the screen link in it and double click it.
+   * Smart TV, tablet or Android box: open the screen link in the browser.
+
+Screens work out the prayer times themselves and keep the last settings, so they keep running if the server or internet goes down for a while. For a cloud server, put it behind HTTPS (for example Caddy) and start it with `-allow-host your.domain -trust-proxy`.
+
 ## Automatic updates
 
 * **Raspberry Pi and Linux:** the installer adds a daily update check. New releases are downloaded, checked against their SHA256 checksum and installed, then the service restarts. To turn it off: `sudo systemctl disable --now salah-screen-update.timer`
