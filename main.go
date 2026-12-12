@@ -278,6 +278,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		"script-src 'self'",
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data:",
+		"media-src 'self' data:",
 		"connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.github.com",
 		"frame-ancestors 'none'",
 		"base-uri 'none'",
@@ -859,13 +860,25 @@ func (s *server) janitor() {
 
 // ---------- media ----------
 
-var mediaName = regexp.MustCompile(`^[a-f0-9]{24}\.(png|jpg|webp|gif)$`)
+var mediaName = regexp.MustCompile(`^[a-f0-9]{24}\.(png|jpg|webp|gif|mp3|ogg)$`)
 
 var allowedTypes = map[string]string{
-	"image/png":  "png",
-	"image/jpeg": "jpg",
-	"image/webp": "webp",
-	"image/gif":  "gif",
+	"image/png":       "png",
+	"image/jpeg":      "jpg",
+	"image/webp":      "webp",
+	"image/gif":       "gif",
+	"audio/mpeg":      "mp3",
+	"application/ogg": "ogg",
+}
+
+// sniffMedia detects the upload type. Go does not detect MP3 files that start
+// with a raw frame header (no ID3 tag), so that case is checked by hand.
+func sniffMedia(data []byte) string {
+	mime := http.DetectContentType(data)
+	if mime == "application/octet-stream" && len(data) > 2 && data[0] == 0xFF && data[1]&0xE0 == 0xE0 {
+		return "audio/mpeg"
+	}
+	return mime
 }
 
 func (s *server) mediaDir() string { return filepath.Join(s.dataDir, "media") }
@@ -955,19 +968,21 @@ func (s *server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxUploadBytes+1))
 	if err != nil || len(data) > maxUploadBytes {
-		httpError(w, http.StatusRequestEntityTooLarge, "image is larger than 8 MB")
+		httpError(w, http.StatusRequestEntityTooLarge, "file is larger than 8 MB")
 		return
 	}
-	mime := http.DetectContentType(data)
+	mime := sniffMedia(data)
 	ext, ok := allowedTypes[mime]
 	if !ok {
-		httpError(w, http.StatusUnsupportedMediaType, "only PNG, JPG, WEBP and GIF images are allowed")
+		httpError(w, http.StatusUnsupportedMediaType, "only PNG, JPG, WEBP and GIF images or MP3 and OGG audio are allowed")
 		return
 	}
-	width, height, err := imageDimensions(mime, data)
-	if err != nil || width <= 0 || height <= 0 || width > maxImageDim || height > maxImageDim {
-		httpError(w, http.StatusBadRequest, "image must be a valid picture up to 4096 x 4096 pixels")
-		return
+	if strings.HasPrefix(mime, "image/") {
+		width, height, err := imageDimensions(mime, data)
+		if err != nil || width <= 0 || height <= 0 || width > maxImageDim || height > maxImageDim {
+			httpError(w, http.StatusBadRequest, "image must be a valid picture up to 4096 x 4096 pixels")
+			return
+		}
 	}
 	if s.countMediaFiles() >= maxMediaFiles {
 		s.pruneOrphanMedia(time.Hour)

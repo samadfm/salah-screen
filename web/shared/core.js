@@ -30,13 +30,15 @@
     alerts: { silencePhone: true, silenceBeforeMin: 2, blackoutMin: 10, jumuahBlackoutMin: 40 },
     night: { enabled: true, start: '22:30', end: '03:30' },
     ramadan: { mode: 'auto', imsakMin: 0 },
+    adhan: { enabled: false, volume: 80, sound: '', fajrSound: '', fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true },
     slides: []
   };
 
   // Settings for a masjid screen, applied when the mode is switched to masjid in the console.
   var MASJID_PRESET = {
     display: { showStartEnd: false, showIqamah: true, showWeather: true, showSlides: true },
-    night: { enabled: false }
+    night: { enabled: false },
+    adhan: { enabled: true }
   };
 
   function isObj(v) { return v && typeof v === 'object' && !Array.isArray(v); }
@@ -61,6 +63,11 @@
 
   function safeImg(u) {
     return typeof u === 'string' && (/^\/media\/[a-f0-9]{24}\.(png|jpg|webp|gif)$/.test(u) || /^data:image\/(png|jpeg|webp|gif);base64,/.test(u)) ? u : '';
+  }
+
+  // Adhan audio: an uploaded MP3 or OGG, an audio data URL (browser only mode), or empty for the built in recording.
+  function safeAudio(u) {
+    return typeof u === 'string' && (/^\/media\/[a-f0-9]{24}\.(mp3|ogg)$/.test(u) || /^data:audio\/(mpeg|mp3|ogg);base64,/.test(u)) ? u : '';
   }
 
   function validTimeZone(tz) {
@@ -280,7 +287,7 @@
 
   global.SalahScreen = {
     PRAYERS: PRAYERS, SALAH: SALAH, DEFAULTS: DEFAULTS, MASJID_PRESET: MASJID_PRESET,
-    merge: merge, withDefaults: withDefaults, safeImg: safeImg, validTimeZone: validTimeZone, safeTimeZone: safeTimeZone,
+    merge: merge, withDefaults: withDefaults, safeImg: safeImg, safeAudio: safeAudio, validTimeZone: validTimeZone, safeTimeZone: safeTimeZone,
     loadConfig: loadConfig, readLocal: readLocal, writeLocal: writeLocal,
     zoneParts: zoneParts, zonedToUtc: zonedToUtc, hm: hm, schedule: schedule, dayTimes: dayTimes,
     fmtTime: fmtTime, fmtCountdown: fmtCountdown, hijri: hijri, hijriMonth: hijriMonth, parseTimetable: parseTimetable

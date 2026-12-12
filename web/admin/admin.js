@@ -96,7 +96,7 @@
       if (f.type === 'checkbox') f.checked = !!v; else f.value = v == null ? '' : v;
     });
     $('jumuahTimes').value = (Array.isArray(cfg.iqamah.jumuah) ? cfg.iqamah.jumuah : []).join(', ');
-    showLogo();
+    showLogo(); showAdhan();
   }
   function read() {
     Array.prototype.forEach.call(fields(), function (f) {
@@ -187,6 +187,41 @@
   }
   $('logoFile').onchange = function () { var f = this.files[0]; if (!f) return; uploadImage(f).then(function (u) { cfg.site.logo = u; showLogo(); msg('Logo added. Press Save.'); }).catch(function (e) { msg(e.message, true); }); };
   $('logoClear').onclick = function () { cfg.site.logo = ''; showLogo(); };
+
+  /* ---------- Adhan audio ---------- */
+  function uploadAudio(file) {
+    if (file.size > 8 * 1024 * 1024) return Promise.reject(new Error('Audio file must be smaller than 8 MB'));
+    if (serverMode) {
+      var fd = new FormData(); fd.append('file', file);
+      return fetch('../api/upload', { method: 'POST', headers: { 'X-Salah-Screen': '1' }, body: fd }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j.url; }); });
+    }
+    if (file.size > 3 * 1024 * 1024) return Promise.reject(new Error('In browser only mode the audio file must be smaller than 3 MB'));
+    return new Promise(function (res, rej) {
+      var fr = new FileReader();
+      fr.onload = function () { var u = M.safeAudio(String(fr.result).replace(/^data:audio\/[^;]+;/, function (m) { return /ogg/.test(m) ? 'data:audio/ogg;' : 'data:audio/mpeg;'; })); u ? res(u) : rej(new Error('Only MP3 or OGG audio is allowed')); };
+      fr.onerror = function () { rej(new Error('Could not read that file')); };
+      fr.readAsDataURL(file);
+    });
+  }
+  function showAdhan() {
+    var a = cfg.adhan || {};
+    $('adhanInfo').textContent = 'Adhan: ' + (M.safeAudio(a.sound) ? 'your uploaded file' : 'built in recording') + '. Fajr: ' + (M.safeAudio(a.fajrSound) ? 'your uploaded file' : 'same as the other prayers') + '.';
+  }
+  function adhanUpload(key) {
+    return function () { var f = this.files[0]; if (!f) return; uploadAudio(f).then(function (u) { cfg.adhan[key] = u; showAdhan(); msg('Adhan sound added. Press Save.'); }).catch(function (e) { msg(e.message, true); }); };
+  }
+  $('adhanFile').onchange = adhanUpload('sound');
+  $('adhanFajrFile').onchange = adhanUpload('fajrSound');
+  $('adhanReset').onclick = function () { cfg.adhan.sound = ''; cfg.adhan.fajrSound = ''; showAdhan(); msg('Built in Adhan selected. Press Save.'); };
+  var testAudio = null;
+  $('adhanTest').onclick = function () {
+    if (testAudio && !testAudio.paused) { testAudio.pause(); this.textContent = 'Play test'; return; }
+    var btn = this;
+    testAudio = new Audio(M.safeAudio(cfg.adhan.sound) || '../display/adhan.mp3');
+    testAudio.volume = Math.min(1, Math.max(0.01, (Number($('appView').querySelector('[data-path="adhan.volume"]').value) || 80) / 100));
+    testAudio.onended = function () { btn.textContent = 'Play test'; };
+    testAudio.play().then(function () { btn.textContent = 'Stop test'; }).catch(function () { msg('This browser could not play the sound.', true); });
+  };
 
   /* ---------- slides ---------- */
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

@@ -18,4 +18,4 @@ if exist "%SALAH_DIR%salah-screen-windows-amd64.exe" (
   tasklist /fi "imagename eq salah-screen-windows-amd64.exe" | find /i "salah-screen" >nul || start "" /min "%SALAH_DIR%salah-screen-windows-amd64.exe" -data "%SALAH_DIR%data"
 )
 timeout /t 3 /nobreak >nul
-start "" msedge --kiosk "%URL%" --edge-kiosk-type=fullscreen --no-first-run
+start "" msedge --kiosk "%URL%" --edge-kiosk-type=fullscreen --no-first-run --autoplay-policy=no-user-gesture-required

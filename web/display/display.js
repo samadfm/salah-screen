@@ -400,6 +400,7 @@
         var dk = p.y + '-' + p.m + '-' + p.d;
         if (dk !== dayKey) { dayKey = dk; buildSlides(false); }
       }
+      checkAdhan(now);
       var st = overlayState(now);
       renderOverlay(st, now);
       if (st && st.kind === 'night') return; // nothing else to draw
@@ -426,6 +427,48 @@
     }
   }
 
+  /* ---------- Adhan audio at the start of each prayer ---------- */
+  var adhanAudio = new Audio(), adhanDone = {}, adhanUnlocked = false;
+  adhanAudio.preload = 'auto';
+  function adhanSrc(key) {
+    var a = cfg.adhan || {};
+    return (key === 'fajr' && M.safeAudio(a.fajrSound)) || M.safeAudio(a.sound) || 'adhan.mp3';
+  }
+  function showAdhanTap(on) { $('adhanTap').hidden = !on; }
+  function unlockAdhan() {
+    if (adhanUnlocked) return;
+    adhanAudio.src = adhanSrc('dhuhr'); adhanAudio.volume = 0;
+    var p = adhanAudio.play();
+    if (p && p.then) {
+      p.then(function () { adhanAudio.pause(); adhanAudio.currentTime = 0; adhanUnlocked = true; showAdhanTap(false); })
+        .catch(function () { showAdhanTap(!!(cfg.adhan && cfg.adhan.enabled)); });
+    }
+  }
+  function playAdhan(key) {
+    adhanAudio.pause();
+    adhanAudio.src = adhanSrc(key);
+    adhanAudio.volume = Math.min(1, Math.max(0, (Number(cfg.adhan.volume) || 80) / 100));
+    var p = adhanAudio.play();
+    if (p && p.catch) p.catch(function () { showAdhanTap(true); });
+  }
+  function checkAdhan(now) {
+    var a = cfg.adhan;
+    if (!a || !a.enabled || !sched) return;
+    var t = now.getTime();
+    sched.rows.forEach(function (r) {
+      if (r.key === 'sunrise' || !r.start || a[r.key] === false) return;
+      var at = r.start.getTime(), id = r.key + r.start.toISOString();
+      if (t >= at && t < at + 20000 && !adhanDone[id]) { adhanDone[id] = true; playAdhan(r.key); }
+    });
+  }
+  // A tap or key press allows sound on TVs and browsers that block autoplay; a tap while the Adhan plays stops it.
+  function onUserGesture() {
+    if (!adhanAudio.paused && adhanAudio.volume > 0) { adhanAudio.pause(); return; }
+    adhanUnlocked = false; unlockAdhan();
+  }
+  document.addEventListener('click', onUserGesture);
+  document.addEventListener('keydown', onUserGesture);
+
   function loop() {
     var covered2 = false;
     try {
@@ -440,6 +483,7 @@
 
   reloadConfig().then(function () {
     try { applyConfig(); } catch (e) { if (window.console) console.error(e); }
+    if (cfg.adhan && cfg.adhan.enabled) unlockAdhan();
     loop();
     loadWeather(true);
   });

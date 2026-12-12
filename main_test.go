@@ -371,3 +371,38 @@ func TestResetPasswordCLI(t *testing.T) {
 		t.Fatal("expected auth.json to be deleted")
 	}
 }
+
+func TestAudioUploads(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.handler()
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/setup",
+		strings.NewReader(`{"setupCode":"`+s.setupCode+`","newPassword":"adminPassword123"}`))
+	req.Header.Set("X-Salah-Screen", "1")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	cookie := rec.Result().Cookies()[0]
+
+	cases := []struct {
+		name string
+		data []byte
+		want int
+		ext  string
+	}{
+		{"id3.mp3", append([]byte("ID3\x04\x00\x00\x00\x00\x00\x00"), make([]byte, 600)...), http.StatusOK, ".mp3"},
+		{"raw.mp3", append([]byte{0xFF, 0xFB, 0x90, 0x64}, make([]byte, 600)...), http.StatusOK, ".mp3"},
+		{"a.ogg", append([]byte("OggS\x00\x02"), make([]byte, 600)...), http.StatusOK, ".ogg"},
+		{"evil.mp3", []byte("<html><script>alert(1)</script></html>"), http.StatusUnsupportedMediaType, ""},
+	}
+	for _, c := range cases {
+		r := uploadMultipart(t, h, cookie, c.name, c.data)
+		if r.Code != c.want {
+			t.Fatalf("%s: want %d got %d: %s", c.name, c.want, r.Code, r.Body.String())
+		}
+		if c.want == http.StatusOK && !strings.Contains(r.Body.String(), c.ext) {
+			t.Fatalf("%s: unexpected url %s", c.name, r.Body.String())
+		}
+	}
+}

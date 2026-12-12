@@ -32,7 +32,7 @@ xset s off; xset s noblank; xset -dpms
 unclutter -idle 0.5 -root &
 openbox &
 while true; do
-  "$SALAH_BROWSER" --kiosk --incognito --noerrdialogs --disable-infobars --no-first-run --check-for-update-interval=31536000 "$SALAH_URL"
+  "$SALAH_BROWSER" --kiosk --incognito --noerrdialogs --disable-infobars --no-first-run --autoplay-policy=no-user-gesture-required --check-for-update-interval=31536000 "$SALAH_URL"
   sleep 3
 done
 X

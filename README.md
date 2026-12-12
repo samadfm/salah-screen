@@ -32,6 +32,7 @@ Salah Screen is one small program that you own. It calculates prayer times on th
 | Weather now and for the next 4 hours | Dark screen during Salah and Jumu'ah |
 | Light by day, dark after Maghrib | Rotating slides: hadith, Quran verses, announcements, events |
 | **Ramadan mode**: Suhoor and Iftar times with a live countdown | **Ramadan mode**: Suhoor (with optional imsak minutes) and Iftar countdown for the whole masjid |
+| **Adhan sound** at the start time of each prayer, built in or your own recording | **Adhan sound** at each prayer time, with your own muezzin and a separate Fajr Adhan if you like |
 | Dim **night clock** that saves power | Donation and Zakat slides with your QR code, Hajj and Umrah posters |
 | Works on any TV, tablet or old monitor | Scrolling message bar, masjid name and logo |
 
@@ -151,6 +152,8 @@ Keep it on your local network. If you need to reach it from outside, use a VPN s
 
 ## Content and copyright
 
+The built in Adhan recording is [Beautiful adhan.ogg](https://commons.wikimedia.org/wiki/File:Beautiful_adhan.ogg) by Adam synagda on Wikimedia Commons, released under CC0 (public domain). It was converted to MP3. You can replace it with your own recording in the admin console under Screen, Adhan sound.
+
 Salah Screen ships no Quran translations or hadith collections, because most translations are copyrighted. Add your own text with its reference, and only use translations you are allowed to show.
 
 ## Build from source
@@ -175,7 +178,7 @@ go build -o salah-screen .        # Go 1.24 or newer
 
 * Arabic, Urdu, Turkish, Malay and other interface languages with right to left layout
 * Several screens per masjid (men, women, entrance) with their own slides
-* Adhan audio and Eid prayer times
+* Eid prayer times
 * Android TV app and a ready to flash Raspberry Pi image
 
 Ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
