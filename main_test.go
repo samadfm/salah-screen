@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -476,5 +477,41 @@ func TestMultiSitePermissions(t *testing.T) {
 	s2, err := newServer(s.dataDir, nil, false)
 	if err != nil || !s2.siteExists("masjid-al-noor") {
 		t.Fatalf("site not persisted: %v", err)
+	}
+}
+
+func TestListUsersWhileDeletingSites(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	for i := 0; i < 50; i++ {
+		id := "site-" + strconv.Itoa(i)
+		s.sites[id] = &siteData{cfg: []byte("{}")}
+		s.siteList = append(s.siteList, siteInfo{ID: id, Name: id})
+	}
+	sites := map[string]string{}
+	for i := 0; i < 50; i++ {
+		sites["site-"+strconv.Itoa(i)] = permEdit
+	}
+	s.users["alnoor"] = &userInfo{Name: "alnoor", Sites: sites}
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 50; i++ {
+			req := httptest.NewRequest("DELETE", "/api/sites/site-"+strconv.Itoa(i), nil)
+			req.SetPathValue("id", "site-"+strconv.Itoa(i))
+			s.handleDeleteSite(httptest.NewRecorder(), req)
+		}
+		close(done)
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+			s.handleListUsers(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/users", nil))
+		}
 	}
 }

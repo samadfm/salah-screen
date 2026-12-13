@@ -538,7 +538,11 @@ func (s *server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	out := make([]userView, 0, len(s.users))
 	for _, u := range s.users {
-		out = append(out, userView{u.Name, u.Sites})
+		sites := make(map[string]string, len(u.Sites)) // copy, so the map is not read after the lock is released
+		for k, v := range u.Sites {
+			sites[k] = v
+		}
+		out = append(out, userView{u.Name, sites})
 	}
 	s.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
