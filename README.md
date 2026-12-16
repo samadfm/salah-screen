@@ -167,6 +167,8 @@ Keep it on your local network. If you need to reach it from outside, use a VPN s
 
 ## Content and copyright
 
+The Raspberry Pi and Linux kiosk setup also installs the audio service (PipeWire) and turns the speaker on, so the Adhan can play. If you set up your own kiosk on Ubuntu Server or Raspberry Pi OS Lite, install pipewire, pipewire-pulse and wireplumber, otherwise the browser has no sound.
+
 The built in Adhan recording is [Beautiful adhan.ogg](https://commons.wikimedia.org/wiki/File:Beautiful_adhan.ogg) by Adam synagda on Wikimedia Commons, released under CC0 (public domain). It was converted to MP3. You can replace it with your own recording in the admin console under Screen, Adhan sound.
 
 Salah Screen ships no Quran translations or hadith collections, because most translations are copyrighted. Add your own text with its reference, and only use translations you are allowed to show.

@@ -19,6 +19,11 @@ URL_RE='^https?://[][A-Za-z0-9._:/-]+([?]site=[a-z0-9][a-z0-9-]{0,39})?$'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 apt-get install -y --no-install-recommends xserver-xorg xinit x11-xserver-utils openbox unclutter
+# Sound for the Adhan: Chromium needs an audio service, which server and Lite images do not have.
+apt-get install -y --no-install-recommends pipewire pipewire-pulse wireplumber alsa-utils || true
+systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1 || true
+for c in Master Speaker PCM Headphone; do amixer -q sset "$c" 85% unmute >/dev/null 2>&1 || true; done
+alsactl store >/dev/null 2>&1 || true
 apt-get install -y chromium-browser || apt-get install -y chromium
 BROWSER="$(command -v chromium-browser || command -v chromium)"
 mkdir -p /etc/systemd/system/getty@tty1.service.d
