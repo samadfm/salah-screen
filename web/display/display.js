@@ -7,7 +7,7 @@
   var sched = null, minuteKey = '', dayKey = '';
   var slides = [], slideIdx = 0, slideTimer = null;
   var weatherData = null, weatherAt = 0;
-  var familySummary = null, familyAt = 0;
+  var familySummary = null, familyAt = 0, familyETag = '', familyLoading = false;
   var covered = false;
 
   function $(id) { return document.getElementById(id); }
@@ -43,6 +43,7 @@
     minuteKey = ''; dayKey = '';
     buildSlides(true);
     loadFamilySummary();
+    renderHeaderWeather();
   }
 
   // Live preview inside the admin console: settings arrive from the parent page, nothing is saved.
@@ -377,10 +378,11 @@
   function scheduleNext() {
     if (slides.length < 2) return;
     var cur = slides[slideIdx].def, raw = Number(cur.duration) || Number(cfg.display.slideSeconds) || 30;
-    var secs = cur.type === 'family' ? (Number(cfg.display.familySeconds) || 300) : cur.type === 'weather' ? (Number(cfg.display.weatherSeconds) || 60) : Math.min(Math.max(raw, 5), 3600);
+    var secs = cur.type === 'family' ? (Number(cfg.display.familySeconds) || 60) : cur.type === 'weather' ? (Number(cfg.display.weatherSeconds) || 60) : Math.min(Math.max(raw, 5), 3600);
     slideTimer = setTimeout(function () {
       slides[slideIdx].node.classList.remove('on');
       slideIdx = (slideIdx + 1) % slides.length;
+      if (slides[slideIdx].def.type === 'family') loadFamilySummary(true);
       slides[slideIdx].node.classList.add('on');
       startSlideText(slides[slideIdx].node);
       scheduleNext();
@@ -395,7 +397,7 @@
     week.appendChild(days);
     familySummary.children.forEach(function (child) {
       var row = el('div', 'family-row');
-      var nameNode = el('b', 'family-name', child.name); nameNode.style.color = child.colour; row.appendChild(nameNode);
+      var nameNode = el('b', 'family-name family-color-' + child.colour, child.name); row.appendChild(nameNode);
       var circles = el('div', 'family-circles');
       (child.stars || []).forEach(function (count, i) {
         var day = el('span', 'family-day' + (child.extra && child.extra[i] ? ' extra' : ''));
@@ -405,20 +407,33 @@
         circles.appendChild(day);
       });
       row.appendChild(circles); row.appendChild(el('strong', 'family-total', String(child.total || 0) + ' ★')); week.appendChild(row);
+      var today = el('div', 'family-today');
+      ['Fajr','Zuhr','Asr','Maghrib','Isha'].forEach(function (label, i) {
+        var status = (child.today || [])[i] || 'pending';
+        var mark = el('span', 'prayer-mark ' + (status === 'on-time' ? 'on-time' : status === 'qaza' ? 'qaza' : 'pending'));
+        mark.textContent = label; mark.setAttribute('aria-label', label + ': ' + (status === 'on-time' ? 'prayed on time' : status === 'qaza' ? 'prayed as qaza' : 'not prayed yet'));
+        today.appendChild(mark);
+      });
+      var todayTotal = (child.today || []).filter(function (v) { return v === 'on-time' || v === 'qaza'; }).length;
+      today.appendChild(el('span', 'today-stars', todayTotal + ' ★ today'));
+      if (child.scoreToday != null && child.scoreWeek != null) today.appendChild(el('span', 'today-scores', Math.round(child.scoreToday) + '/100 today · ' + Math.round(child.scoreWeek) + '/100 week'));
+      week.appendChild(today);
     });
     node.appendChild(week);
   }
 
-  function loadFamilySummary() {
+  function loadFamilySummary(force) {
     if (!familyKey || cfg.site.mode === 'masjid') return;
-    if (!familyAt || Date.now() - familyAt > 5 * 60 * 1000) {
-      familyAt = Date.now();
+    if (!familyLoading && (force || !familyAt || Date.now() - familyAt >= 60 * 1000)) {
+      familyLoading = true;
       var url = '/api/family/screen?site=' + encodeURIComponent(screenParams.get('site') || 'main') + '&key=' + encodeURIComponent(familyKey);
-      fetch(url, { cache: 'no-store', credentials: 'omit' }).then(function (r) { if (!r.ok) { if (r.status === 404) { familySummary = null; try { localStorage.removeItem(familyCacheKey); } catch (_) {} buildSlides(true); } throw Error('unavailable'); } return r.json(); }).then(function (summary) {
+      fetch(url, { cache: 'no-store', credentials: 'omit', headers: familyETag ? { 'If-None-Match': familyETag } : {} }).then(function (r) { if (r.status === 304) return null; if (!r.ok) { if (r.status === 404) { familySummary = null; try { localStorage.removeItem(familyCacheKey); } catch (_) {} buildSlides(true); } throw Error('unavailable'); } familyETag = r.headers.get('ETag') || ''; return r.json(); }).then(function (summary) {
+        familyAt = Date.now();
+        if (!summary) return;
         familySummary = summary;
         try { localStorage.setItem(familyCacheKey, JSON.stringify(summary)); } catch (_) {}
         buildSlides(true);
-      }).catch(function () {});
+      }).catch(function () {}).finally(function () { familyLoading = false; });
     }
   }
 
@@ -474,15 +489,28 @@
     node.appendChild(hours);
   }
 
+  function renderHeaderWeather() {
+    var box = $('headerWeather');
+    if (!box) return;
+    box.textContent = '';
+    box.hidden = !cfg.display.showWeather || !weatherData || !weatherData.current || !weatherData.daily;
+    if (box.hidden) return;
+    var c = weatherData.current, d = weatherData.daily;
+    var icon = el('span', 'header-icon'); icon.appendChild(wicon((WMAP[c.weather_code] || ['', 'cloud'])[1], c.is_day));
+    box.appendChild(el('span', 'header-low', d.temperature_2m_min && d.temperature_2m_min[0] != null ? Math.round(d.temperature_2m_min[0]) + '°' : ''));
+    var current = el('span', 'header-current'); current.appendChild(icon); current.appendChild(el('strong', '', Math.round(c.temperature_2m) + '°')); box.appendChild(current);
+    box.appendChild(el('span', 'header-high', d.temperature_2m_max && d.temperature_2m_max[0] != null ? Math.round(d.temperature_2m_max[0]) + '°' : ''));
+  }
+
   function loadWeather(force) {
     if (!cfg.display.showWeather || covered) return;
     if (!force && Date.now() - weatherAt < 15 * 60000) return;
     weatherAt = Date.now();
     var L = cfg.location, tz = M.safeTimeZone(L.tz);
     var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(L.lat) + '&longitude=' + encodeURIComponent(L.lon) +
-      '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day' +
+      '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=temperature_2m_max,temperature_2m_min' +
       '&timezone=' + encodeURIComponent(tz) + '&forecast_days=2&wind_speed_unit=kmh';
-    fetch(url).then(function (r) { return r.json(); }).then(function (j) { weatherData = j; renderWeather(); })
+    fetch(url).then(function (r) { return r.json(); }).then(function (j) { weatherData = j; renderWeather(); renderHeaderWeather(); })
       .catch(function () { if (!weatherData) { weatherData = false; renderWeather(); } });
   }
 

@@ -1,0 +1,14 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const context = { window: { SalahScreen: {} } };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../web/admin/release-version.js'), 'utf8'), context);
+const newer = context.window.SalahScreen.isNewerRelease;
+assert.equal(newer('v0.4.2', 'v0.4.3'), true);
+assert.equal(newer('v0.4.2', 'v0.5.0'), true);
+assert.equal(newer('v0.5.0-test2', 'v0.4.2'), false);
+assert.equal(newer('dev', 'v0.5.0'), false);
+assert.equal(newer('v0.5.0', 'v0.5.0'), false);
+assert.equal(newer('v0.5.0', 'v0.4.99'), false);

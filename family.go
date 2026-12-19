@@ -988,11 +988,14 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 	wday := (int(now.Weekday()) + 6) % 7
 	monday := time.Date(now.Year(), now.Month(), now.Day()-wday, 0, 0, 0, 0, loc)
 	type screenChild struct {
-		Name   string `json:"name"`
-		Colour string `json:"colour"`
-		Stars  []int  `json:"stars"`
-		Extra  []bool `json:"extra"`
-		Total  int    `json:"total"`
+		Name       string   `json:"name"`
+		Colour     string   `json:"colour"`
+		Stars      []int    `json:"stars"`
+		Extra      []bool   `json:"extra"`
+		Total      int      `json:"total"`
+		Today      []string `json:"today"`
+		ScoreToday *float64 `json:"scoreToday,omitempty"`
+		ScoreWeek  *float64 `json:"scoreWeek,omitempty"`
 	}
 	children := make([]screenChild, 0, len(found.Children))
 	for _, child := range found.Children {
@@ -1000,7 +1003,20 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 		if fields := strings.Fields(name); len(fields) > 0 {
 			name = fields[0]
 		}
-		row := screenChild{Name: name, Colour: child.Colour, Stars: make([]int, 7), Extra: make([]bool, 7)}
+		today := now.Format("2006-01-02")
+		row := screenChild{Name: name, Colour: child.Colour, Stars: make([]int, 7), Extra: make([]bool, 7), Today: make([]string, 5)}
+		for i, prayer := range []string{"fajr", "zuhr", "asr", "maghrib", "isha"} {
+			status := found.Logs[today][child.ID+"|"+prayer].Fard
+			if status != "on-time" && status != "qaza" {
+				status = "pending"
+			}
+			row.Today[i] = status
+		}
+		if found.ShowScore {
+			daily := scoreFamilyDay(found.Logs, child.ID, today, found.Weights).Total
+			weekly, _, _ := familyRangeAverage(found.Logs, child.ID, monday.Format("2006-01-02"), today, found.Weights)
+			row.ScoreToday, row.ScoreWeek = &daily, &weekly
+		}
 		for i := 0; i < 7; i++ {
 			date := monday.AddDate(0, 0, i).Format("2006-01-02")
 			for _, prayer := range []string{"fajr", "zuhr", "asr", "maghrib", "isha"} {
@@ -1019,5 +1035,14 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 		}
 		children = append(children, row)
 	}
-	writeJSON(w, map[string]any{"children": children, "weekStart": monday.Format("2006-01-02")})
+	body, _ := json.Marshal(map[string]any{"children": children, "weekStart": monday.Format("2006-01-02")})
+	digest := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(digest[:]) + `"`
+	w.Header().Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(body)
 }

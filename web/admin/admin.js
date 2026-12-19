@@ -29,10 +29,10 @@
   // Tell the logged in admin when a newer release exists. Linux, Raspberry Pi and Windows installs update themselves daily.
   var updateChecked = false;
   function checkUpdate(cur) {
-    if (updateChecked || !/^v\d/.test(cur)) return;
+    if (updateChecked || !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(cur)) return;
     updateChecked = true;
     fetch('https://api.github.com/repos/samadfm/salah-screen/releases/latest').then(function (r) { return r.json(); }).then(function (j) {
-      if (!j.tag_name || j.tag_name === cur) return;
+      if (!M.isNewerRelease(cur, j.tag_name || '')) return;
       var b = $('banner'); b.hidden = false;
       b.textContent = 'Version ' + j.tag_name + ' is available (you have ' + cur + '). Raspberry Pi, Linux and Windows installs update themselves within a day. Docker: run docker pull ghcr.io/samadfm/salah-screen and restart the container.';
     }).catch(function () { });
@@ -158,12 +158,13 @@
   /* ---------- tabs ---------- */
   $('tabs').addEventListener('click', function (e) {
     var t = e.target.dataset.tab; if (!t) return;
-    Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.classList.toggle('on', b.dataset.tab === t); });
+    Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { var active = b.dataset.tab === t; b.classList.toggle('on', active); if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     Array.prototype.forEach.call(document.querySelectorAll('section.tab'), function (s) { s.hidden = s.dataset.tab !== t; });
     $('currentSection').textContent = e.target.textContent;
     $('tabs').classList.remove('menu-open');
     $('sectionMenuBtn').setAttribute('aria-expanded', 'false');
     window.scrollTo(0, 0);
+    if (window.innerWidth < 900) { var heading = document.querySelector('section.tab[data-tab="' + t + '"] h1, section.tab[data-tab="' + t + '"] h2'); if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); } }
     if (t === 'times') { read(); preview(); }
     if (t === 'sites') renderAdmin();
   });
@@ -171,6 +172,8 @@
     var open = $('tabs').classList.toggle('menu-open');
     this.setAttribute('aria-expanded', String(open));
   };
+  function setSidebarOffset() { document.documentElement.style.setProperty('--admin-header-height', $('bar').getBoundingClientRect().height + 'px'); }
+  window.addEventListener('resize', setSidebarOffset); if (window.ResizeObserver) new ResizeObserver(setSidebarOffset).observe($('bar')); setSidebarOffset();
   document.addEventListener('click', function (e) {
     if (window.innerWidth < 900 && $('tabs').classList.contains('menu-open') && !e.target.closest('#tabs') && !e.target.closest('#sectionMenuBtn')) {
       $('tabs').classList.remove('menu-open'); $('sectionMenuBtn').setAttribute('aria-expanded', 'false');
@@ -273,7 +276,13 @@
       var s = M.schedule(cfg, new Date()), rows = s.rows.map(function (r) {
         return '<tr><td>' + r.key + '</td><td>' + M.fmtTime(r.start, cfg) + '</td><td>' + M.fmtTime(r.end, cfg) + '</td><td>' + M.fmtTime(r.iqamah, cfg) + '</td></tr>';
       }).join('');
-      $('preview').innerHTML = '<table><tr><th>Prayer</th><th>Starts</th><th>Ends</th><th>Iqamah</th></tr>' + rows + '</table><p class="help">Source: ' + (s.source === 'timetable' ? 'your timetable' : 'calculation') + '. Sunrise ' + M.fmtTime(s.sunrise, cfg) + '.</p>';
+      var preview = $('preview'); preview.textContent = '';
+      var table = document.createElement('table'), head = document.createElement('tr');
+      ['Prayer', 'Starts', 'Ends', 'Iqamah'].forEach(function (label) { var th = document.createElement('th'); th.textContent = label; head.appendChild(th); });
+      table.appendChild(head);
+      s.rows.forEach(function (r) { var tr = document.createElement('tr'); [r.key, M.fmtTime(r.start, cfg), M.fmtTime(r.end, cfg), M.fmtTime(r.iqamah, cfg)].forEach(function (value) { var td = document.createElement('td'); td.textContent = value; tr.appendChild(td); }); table.appendChild(tr); });
+      preview.appendChild(table);
+      var source = document.createElement('p'); source.className = 'help'; source.textContent = 'Source: ' + (s.source === 'timetable' ? 'your timetable' : 'calculation') + '. Sunrise ' + M.fmtTime(s.sunrise, cfg) + '.'; preview.appendChild(source);
     } catch (e) { $('preview').textContent = 'Check the location and time zone: ' + e.message; }
   }
 
@@ -426,8 +435,8 @@
   $('exportBtn').onclick = function () {
     read();
     var a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' }));
-    a.download = 'salah-screen-settings.json'; a.click();
+    var objectUrl = URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' }));
+    a.href = objectUrl; a.download = 'salah-screen-settings.json'; a.click(); setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
   };
   $('importFile').onchange = function () {
     var f = this.files[0]; if (!f) return;

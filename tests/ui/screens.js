@@ -55,7 +55,7 @@ async function main() {
     });
     // Errors from outside services (weather, GitHub) are not failures of this app; same origin HTTP errors are checked below.
     admin.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) adminFailures.push(message.text()); });
-    admin.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 500) adminFailures.push(response.url() + ': HTTP ' + response.status()); });
+    admin.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 400 && ![401, 304].includes(response.status())) adminFailures.push(response.url() + ': HTTP ' + response.status()); });
     admin.on('pageerror', error => adminFailures.push(error.message));
     admin.on('requestfailed', request => {
       if (request.failure()?.errorText?.includes('CSP')) adminFailures.push(request.url() + ': ' + request.failure().errorText);
@@ -110,6 +110,77 @@ async function main() {
       }
       if (adminFailures.length) throw new Error(`admin ${width}px:\n${adminFailures.join('\n')}`);
     }
+    const familyPassword = 'FamilyTest2026!';
+    const familySeed = await admin.evaluate(async password => {
+      const response = await fetch('/api/family', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Salah-Screen': '1' }, body: JSON.stringify({ email: 'family-ui@example.org', password }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not create test family');
+      return data;
+    }, familyPassword);
+    const familyPage = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+    const familyFailures = [];
+    await familyPage.addInitScript(() => { window.__cspViolations = []; document.addEventListener('securitypolicyviolation', event => window.__cspViolations.push(`${event.violatedDirective}: ${event.blockedURI}`)); });
+    familyPage.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) familyFailures.push(message.text()); });
+    familyPage.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 400 && ![401, 304].includes(response.status())) familyFailures.push(response.url() + ': HTTP ' + response.status()); });
+    familyPage.on('pageerror', error => familyFailures.push(error.message));
+    await familyPage.goto(`${baseURL}/family/`, { waitUntil: 'networkidle' });
+    await familyPage.locator('#signupUnavailable').waitFor({ state: 'visible' });
+    await familyPage.locator('#email').fill('family-ui@example.org');
+    await familyPage.locator('#password').fill(familyPassword);
+    await familyPage.locator('#authButton').click();
+    await familyPage.locator('.code').waitFor({ state: 'visible', timeout: 30000 });
+    for (const [name, pin] of [['Ari', '123456'], ['Mina', '654321']]) {
+      await familyPage.locator('form input[name="name"]').fill(name);
+      await familyPage.locator('form select[name="colour"]').selectOption('blue');
+      await familyPage.locator('form input[name="pin"]').fill(pin);
+      await familyPage.locator('form button').click();
+      await familyPage.waitForTimeout(150);
+    }
+    const familySettings = await familyPage.evaluate(async () => {
+      const response = await fetch('/api/family/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Salah-Screen': '1' }, body: JSON.stringify({ showHome: true, showScore: true, newScreenKey: true }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not enable family screen');
+      return data;
+    });
+    const familyInfo = await familyPage.evaluate(async () => (await fetch('/api/family/me')).json());
+    const familyCode = familyInfo.code || familySeed.code;
+    const firstChild = familyInfo.children[0];
+    const childPage = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+    const childFailures = [];
+    await childPage.addInitScript(() => { window.__cspViolations = []; document.addEventListener('securitypolicyviolation', event => window.__cspViolations.push(`${event.violatedDirective}: ${event.blockedURI}`)); });
+    childPage.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) childFailures.push(message.text()); });
+    childPage.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 400 && ![401, 304].includes(response.status())) childFailures.push(response.url() + ': HTTP ' + response.status()); });
+    childPage.on('pageerror', error => childFailures.push(error.message));
+    await childPage.goto(`${baseURL}/track/`, { waitUntil: 'networkidle' });
+    await childPage.locator('#code').fill(familyCode);
+    await childPage.locator('#name').fill(firstChild.name);
+    await childPage.locator('#pin').fill('123456');
+    await childPage.locator('#login button').click();
+    await childPage.locator('#today').waitFor({ state: 'visible', timeout: 30000 });
+    const qazaButtons = childPage.locator('article.prayer button', { hasText: 'Make up (Qaza)' });
+    await qazaButtons.nth(0).click();
+    await qazaButtons.nth(1).click();
+    await childPage.waitForTimeout(300);
+    const screenURL = `${baseURL}/display/?site=main&family=${encodeURIComponent(familySettings.screenKey)}`;
+    const familyDisplay = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+    const displayFailures = [];
+    await familyDisplay.addInitScript(() => { window.__cspViolations = []; document.addEventListener('securitypolicyviolation', event => window.__cspViolations.push(`${event.violatedDirective}: ${event.blockedURI}`)); });
+    familyDisplay.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) displayFailures.push(message.text()); });
+    familyDisplay.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 400 && ![401, 304].includes(response.status())) displayFailures.push(response.url() + ': HTTP ' + response.status()); });
+    familyDisplay.on('pageerror', error => displayFailures.push(error.message));
+    await familyDisplay.goto(screenURL, { waitUntil: 'networkidle' });
+    await familyDisplay.locator('.family-stars').waitFor({ state: 'visible', timeout: 30000 });
+    for (const width of [390, 1920]) {
+      for (const [page, failures, filename] of [[familyPage, familyFailures, 'parent'], [childPage, childFailures, 'child'], [familyDisplay, displayFailures, 'display-family']]) {
+        await page.setViewportSize({ width, height: width === 1920 ? 1080 : 844 });
+        const dimensions = await page.evaluate(() => ({ windowWidth: innerWidth, documentWidth: document.documentElement.scrollWidth, bodyWidth: document.body.scrollWidth, cspViolations: window.__cspViolations }));
+        if (dimensions.documentWidth > width || dimensions.bodyWidth > width) failures.push(`Horizontal overflow at ${width}px: ${JSON.stringify(dimensions)}`);
+        if (dimensions.cspViolations.length) failures.push(`CSP violations: ${dimensions.cspViolations.join(', ')}`);
+        await page.screenshot({ path: path.join(outDir, `${filename}-${width}.png`), fullPage: true });
+      }
+    }
+    for (const [label, failures] of [['family dashboard', familyFailures], ['child view', childFailures], ['family display', displayFailures]]) if (failures.length) throw new Error(`${label}:\n${failures.join('\n')}`);
+    await familyPage.close(); await childPage.close(); await familyDisplay.close();
     await admin.close();
     for (const pageName of ['display', 'family', 'track']) {
       for (const width of widths) {
@@ -124,7 +195,7 @@ async function main() {
             });
           });
           page.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) failures.push(message.text()); });
-          page.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 500) failures.push(response.url() + ': HTTP ' + response.status()); });
+          page.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 400 && ![401, 304].includes(response.status())) failures.push(response.url() + ': HTTP ' + response.status()); });
           page.on('pageerror', error => failures.push(error.message));
           page.on('requestfailed', request => {
             if (request.failure()?.errorText?.includes('CSP')) failures.push(request.url() + ': ' + request.failure().errorText);

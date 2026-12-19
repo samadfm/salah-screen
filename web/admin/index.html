@@ -7,9 +7,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.github.com; base-uri 'none'; form-action 'self'">
 <title>Salah Screen admin</title>
 <link rel="stylesheet" href="admin.css">
+<link rel="stylesheet" href="sticky.css">
 </head>
 <body>
-<header class="bar">
+<header class="bar" id="bar">
   <div class="title">Salah Screen <span id="ver"></span></div>
   <div class="actions">
     <a href="../display/" id="openDisp" target="_blank" rel="noopener" class="btn ghost">Open display</a>
@@ -37,12 +38,12 @@
 <div id="appView" hidden>
   <div class="mobile-section-nav">
     <span id="currentSection">General</span>
-    <button type="button" id="sectionMenuBtn" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>
+    <button type="button" id="sectionMenuBtn" aria-label="Menu" aria-controls="tabs" aria-expanded="false"><span></span><span></span><span></span></button>
   </div>
   <div class="admin-layout">
   <aside class="admin-sidebar">
   <nav class="tabs" id="tabs" aria-label="Admin sections">
-    <button data-tab="general" class="on">General</button>
+    <button data-tab="general" class="on" aria-current="page">General</button>
     <button data-tab="location">Location</button>
     <button data-tab="times">Prayer times</button>
     <button data-tab="iqamah">Iqamah and Jumu'ah</button>
@@ -269,6 +270,7 @@
 
 <script src="../vendor/adhan.umd.min.js"></script>
 <script src="../shared/core.js"></script>
+<script src="release-version.js"></script>
 <script src="admin.js"></script>
 </body>
 </html>

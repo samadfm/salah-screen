@@ -63,7 +63,7 @@ func TestFamilyStorePersistsYearFilesAndSessions(t *testing.T) {
 	}
 }
 
-func TestFamilyScreenRequiresKeyHomeModeAndReturnsOnlyStars(t *testing.T) {
+func TestFamilyScreenRequiresKeyHomeModeAndOmitsPrivateDataWhenScoresAreOff(t *testing.T) {
 	dir := t.TempDir()
 	s, err := newServer(dir, nil, false)
 	if err != nil {
@@ -73,7 +73,7 @@ func TestFamilyScreenRequiresKeyHomeModeAndReturnsOnlyStars(t *testing.T) {
 	key := "0123456789abcdef0123456789abcdef"
 	now := time.Now().UTC()
 	weekStart := time.Date(now.Year(), now.Month(), now.Day()-((int(now.Weekday())+6)%7), 0, 0, 0, 0, time.UTC).Format("2006-01-02")
-	f := familyRecord{ID: "screenfamily", SiteID: mainSite, ShowHome: true, ScreenKeyHash: hashSessionToken(key), Email: "private@example.org", Code: "secretcode", Children: []familyChild{{ID: "child1", Name: "Ari Example", Colour: "blue", Salt: "never", Hash: "never"}}, Logs: map[string]map[string]familyLog{weekStart: {"child1|fajr": {Fard: "on-time"}, "child1|zuhr": {Fard: "qaza"}, "child1|sunnah-fajr": {Sunnah: true}}}}
+	f := familyRecord{ID: "screenfamily", SiteID: mainSite, ShowHome: true, ScreenKeyHash: hashSessionToken(key), Email: "private@example.org", Code: "secretcode", Children: []familyChild{{ID: "child1", Name: "Ari Example", Colour: "blue", Salt: "private-salt-marker", Hash: "private-hash-marker"}}, Logs: map[string]map[string]familyLog{weekStart: {"child1|fajr": {Fard: "on-time", MutationID: "private-raw-log-marker"}, "child1|zuhr": {Fard: "qaza"}, "child1|sunnah-fajr": {Sunnah: true}}}}
 	if err := s.familyStore.Create(f); err != nil {
 		t.Fatal(err)
 	}
@@ -99,15 +99,51 @@ func TestFamilyScreenRequiresKeyHomeModeAndReturnsOnlyStars(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := good.Body.String()
-	for _, secret := range []string{"private@example.org", "secretcode", "never", "score", "logs"} {
+	for _, secret := range []string{"private@example.org", "secretcode", "private-salt-marker", "private-hash-marker", "private-raw-log-marker", "123456", "score", "logs"} {
 		if strings.Contains(body, secret) {
 			t.Errorf("public summary includes %q: %s", secret, body)
 		}
+	}
+	if good.Header().Get("ETag") == "" {
+		t.Fatal("family summary did not include an ETag")
 	}
 	children := public["children"].([]any)
 	row := children[0].(map[string]any)
 	if row["name"] != "Ari" || row["colour"] != "blue" || row["total"].(float64) != 2 {
 		t.Fatalf("unexpected public child summary: %#v", row)
+	}
+	if _, ok := row["scoreToday"]; ok {
+		t.Fatal("scores were returned while ShowScore is off")
+	}
+	if _, ok := row["scoreWeek"]; ok {
+		t.Fatal("weekly scores were returned while ShowScore is off")
+	}
+	if today, ok := row["today"].([]any); !ok || len(today) != 5 {
+		t.Fatalf("expected only five per-prayer statuses: %#v", row["today"])
+	}
+	unchangedReq := httptest.NewRequest(http.MethodGet, "http://localhost:8080/api/family/screen?site=main&key="+key, nil)
+	unchangedReq.Header.Set("If-None-Match", good.Header().Get("ETag"))
+	unchangedReq.RemoteAddr = "192.0.2.44:1234"
+	unchanged := httptest.NewRecorder()
+	s.handler().ServeHTTP(unchanged, unchangedReq)
+	if unchanged.Code != http.StatusNotModified {
+		t.Fatalf("unchanged screen summary returned %d, want 304", unchanged.Code)
+	}
+	f.ShowScore = true
+	if err := s.familyStore.Save(f); err != nil {
+		t.Fatal(err)
+	}
+	withScores := get("/api/family/screen?site=main&key=" + key)
+	var scored map[string]any
+	if err := json.Unmarshal(withScores.Body.Bytes(), &scored); err != nil {
+		t.Fatal(err)
+	}
+	scoredChild := scored["children"].([]any)[0].(map[string]any)
+	if _, ok := scoredChild["scoreToday"]; !ok {
+		t.Fatal("daily score missing while ShowScore is on")
+	}
+	if _, ok := scoredChild["scoreWeek"]; !ok {
+		t.Fatal("weekly score missing while ShowScore is on")
 	}
 	s.setSiteConfig(mainSite, []byte(`{"site":{"mode":"masjid"}}`))
 	if got := get("/api/family/screen?site=main&key=" + key); got.Code != http.StatusNotFound {

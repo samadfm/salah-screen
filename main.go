@@ -950,6 +950,13 @@ func (s *server) countMediaFiles() int {
 }
 
 func (s *server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	if s.countMediaFiles() >= maxMediaFiles {
+		s.pruneOrphanMedia(time.Hour)
+		if s.countMediaFiles() >= maxMediaFiles {
+			httpError(w, http.StatusBadRequest, "maximum number of uploaded images reached")
+			return
+		}
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+4096)
 	f, _, err := r.FormFile("file")
 	if err != nil {
@@ -1005,6 +1012,10 @@ func (s *server) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !mediaName.MatchString(name) {
 		httpError(w, http.StatusBadRequest, "bad file name")
+		return
+	}
+	if r.URL.Query().Get("force") != "1" && bytes.Contains(s.allConfigBytes(), []byte(name)) {
+		httpError(w, http.StatusConflict, "media file is still referenced by a site")
 		return
 	}
 	os.Remove(filepath.Join(s.mediaDir(), name))

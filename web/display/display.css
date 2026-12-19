@@ -22,6 +22,8 @@ body{background:var(--bg);color:var(--text);font-family:system-ui,"Segoe UI",Rob
 .dates .g{font-size:min(4vh,2.5vw);font-weight:600}
 .dates .h{font-size:min(3.3vh,2vw);color:var(--muted);margin-top:.5vh}
 .dates .loc{font-size:min(2.5vh,1.55vw);color:var(--muted);margin-top:.5vh}
+.header-weather{display:flex;align-items:center;justify-content:center;gap:clamp(4px,1vw,18px);flex:1;min-width:0;color:var(--muted);font-size:clamp(.75rem,2.6vh,1.5rem);font-variant-numeric:tabular-nums;white-space:nowrap}
+.header-weather[hidden]{display:none}.header-current{display:flex;align-items:center;gap:clamp(2px,.4vw,8px);color:var(--text)}.header-current strong{font-size:1.4em}.header-icon{width:clamp(20px,4vh,44px);height:clamp(20px,4vh,44px);display:block}.header-icon svg{width:100%;height:100%}
 
 /* next prayer bar */
 .next{flex:none;display:flex;align-items:center;justify-content:space-between;gap:2vw;background:var(--accent-soft);
@@ -76,12 +78,14 @@ body{background:var(--bg);color:var(--text);font-family:system-ui,"Segoe UI",Rob
 .family-days,.family-row,.family-circles{display:flex;align-items:center;justify-content:space-between;gap:.5vw}
 .family-days{margin-left:20%;color:var(--muted);font-size:clamp(.65rem,1.2vw,1rem)}
 .family-name{max-width:20%;overflow:hidden;text-overflow:ellipsis;font-size:clamp(.8rem,1.5vw,1.3rem)}
+.family-color-blue{color:#2563eb}.family-color-green{color:#15803d}.family-color-pink{color:#db2777}.family-color-purple{color:#7e22ce}.family-color-orange{color:#c2410c}.family-color-teal{color:#0f766e}.family-color-yellow{color:#a16207}.family-color-red{color:#b91c1c}
 .family-circles{flex:1;min-width:0}
 .family-day{display:grid;grid-template-columns:repeat(5,minmax(3px,1fr));gap:1px;position:relative;width:clamp(18px,3vw,36px);aspect-ratio:1;border:1px solid var(--line);border-radius:50%;padding:3px}
 .family-day i{display:block;border-radius:50%;background:var(--line)}
 .family-day i.filled{background:var(--accent)}
 .family-day small{position:absolute;right:-3px;top:-5px;color:#e0a900;font-size:clamp(.45rem,.8vw,.7rem)}
 .family-total{font-size:clamp(.65rem,1.1vw,.95rem);white-space:nowrap}
+.family-today{display:flex;align-items:center;gap:clamp(3px,.5vw,8px);padding-left:20%;flex-wrap:wrap}.prayer-mark{border:1px solid var(--line);border-radius:99px;padding:2px 5px;font-size:clamp(.52rem,.8vw,.75rem);white-space:nowrap;color:var(--muted)}.prayer-mark.on-time{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}.prayer-mark.qaza{background:var(--panel);border-style:dashed;color:var(--text)}.prayer-mark.pending{background:var(--bg);color:var(--muted)}.today-stars,.today-scores{font-size:clamp(.58rem,.85vw,.8rem);white-space:nowrap;color:var(--muted)}
 .slide.image-text{padding:1.2vh 1vw;align-items:center;justify-content:center}
 .it-image{width:38%;height:100%;min-height:0;object-fit:contain}
 .it-content{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;gap:1vh;overflow:hidden}
@@ -190,6 +194,7 @@ html,body{width:100%;height:100%;min-height:100%;overflow:hidden}
   .brand{align-items:center;gap:1vw}
   .clock{font-size:clamp(2rem,12vw,8rem)}
   .dates{text-align:right;padding:0}
+  .header-weather{gap:2px;font-size:clamp(.65rem,2.2vw,1rem)}.header-icon{width:clamp(18px,5vw,30px);height:clamp(18px,5vw,30px)}
   .main{flex-direction:column;gap:.8vh}
   .table{flex:1.6 1 0}
   .row>div{font-size:clamp(.75rem,4vw,2rem)}

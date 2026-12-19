@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -433,16 +432,18 @@ func (s *server) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 		base = "site"
 	}
 	id := base
-	for i := 2; s.sites[id] != nil; i++ {
-		id = base + "-" + strconv.Itoa(i)
-		if i >= 6 {
-			for {
-				id = base + "-" + randomHex(2)
-				if s.sites[id] == nil {
-					break
-				}
+	if s.sites[id] != nil {
+		id = ""
+		for i := 0; i < 16; i++ {
+			candidate := base + "-" + randomHex(4)
+			if s.sites[candidate] == nil {
+				id = candidate
+				break
 			}
-			break
+		}
+		if id == "" {
+			httpError(w, http.StatusInternalServerError, "could not allocate a site ID")
+			return
 		}
 	}
 	// A new site starts in masjid mode with the location and calculation of the main site,
