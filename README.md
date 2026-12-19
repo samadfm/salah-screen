@@ -122,6 +122,14 @@ One Salah Screen server can run many sites, for example all the masjids of a com
 
 Screens work out the prayer times themselves and keep the last settings, so they keep running if the server or internet goes down for a while. For a cloud server, put it behind HTTPS (for example Caddy) and start it with `-allow-host your.domain -trust-proxy`.
 
+## Family prayer tracker
+
+The family tracker lets children log their daily prayers from a phone and lets a parent review their family history. Open **Backup and security** in the admin console to allow family sign ups. Sign ups are off by default; the main admin can create family accounts while they are off. Family logins use an email address and password, and no email is sent. A parent creates child profiles with a nickname and six digit PIN, then shares the family code with the children.
+
+Open `/family/` for the parent page and `/track/` for the child tracker. On Android, open `/track/` in Chrome and use **Add to Home screen** from the browser menu. On iPhone or iPad, open it in Safari, tap **Share**, then **Add to Home Screen**. Prayer entries can be queued on the device while offline and sync when the device reconnects.
+
+Family information stays in the server's `data/families` folder. Children are represented by a first name or nickname, an avatar colour and a PIN hash. The tracker does not request location, load weather services, send email, use analytics or contact third party services. Keep the family code and child PINs private.
+
 ## Automatic updates
 
 * **Raspberry Pi and Linux:** the installer adds a daily update check. New releases are downloaded, checked against their SHA256 checksum and installed, then the service restarts. To turn it off: `sudo systemctl disable --now salah-screen-update.timer`

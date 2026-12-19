@@ -72,6 +72,7 @@ type server struct {
 	sites        map[string]*siteData // config JSON per site, "main" is the default site
 	siteList     []siteInfo
 	users        map[string]*userInfo // extra admins, the main admin lives in auth.json
+	familyStore  FamilyStore
 	sessMu       sync.Mutex
 	sessions     map[string]time.Time
 	sessUser     map[string]string // session token to user name, mainAdmin for the main admin
@@ -177,6 +178,7 @@ func newServer(dataDir string, allowedHosts map[string]bool, trustProxy bool) (*
 		sites:        map[string]*siteData{},
 		users:        map[string]*userInfo{},
 		fails:        map[string]*failInfo{},
+		familyStore:  NewJSONFamilyStore(dataDir),
 	}
 	if err := s.loadConfig(); err != nil {
 		return nil, err
@@ -200,7 +202,7 @@ func (s *server) handler() http.Handler {
 	// serve files only, never folder listings
 	static := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasSuffix(p, "/") && p != "/display/" && p != "/admin/" {
+		if strings.HasSuffix(p, "/") && p != "/display/" && p != "/admin/" && p != "/family/" && p != "/track/" {
 			http.NotFound(w, r)
 			return
 		}
@@ -209,10 +211,14 @@ func (s *server) handler() http.Handler {
 	mux.Handle("GET /{$}", http.RedirectHandler("/display/", http.StatusFound))
 	mux.Handle("GET /display/", static)
 	mux.Handle("GET /admin/", static)
+	mux.Handle("GET /family/", static)
+	mux.Handle("GET /track/", static)
+	mux.Handle("GET /track/sw.js", static)
 	mux.Handle("GET /vendor/", static)
 	mux.Handle("GET /shared/", static)
 	mux.Handle("GET /media/", http.StripPrefix("/media/", http.HandlerFunc(s.serveMedia)))
 	mux.HandleFunc("GET /api/status", s.handleStatus)
+	s.registerFamilyRoutes(mux)
 	mux.HandleFunc("GET /api/config", s.handleGetConfig)
 	mux.HandleFunc("PUT /api/config", s.requireAuth(s.handlePutConfig))
 	mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -302,7 +308,11 @@ func securityHeaders(next http.Handler) http.Handler {
 	}, "; ")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", csp)
+		if strings.HasPrefix(r.URL.Path, "/family/") || strings.HasPrefix(r.URL.Path, "/track/") {
+			h.Set("Content-Security-Policy", strings.ReplaceAll(csp, "connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.github.com", "connect-src 'self'")+"; worker-src 'self'; manifest-src 'self'")
+		} else {
+			h.Set("Content-Security-Policy", csp)
+		}
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "SAMEORIGIN")
 		h.Set("Referrer-Policy", "no-referrer")

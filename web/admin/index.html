@@ -216,6 +216,15 @@
   <section class="card tab" data-tab="security" hidden>
     <h2>Backup</h2>
     <div class="row-btns"><button class="btn ghost" type="button" id="exportBtn">Download settings</button><label class="btn ghost file">Restore settings <input type="file" id="importFile" accept="application/json"></label></div>
+    <h2>Family prayer tracker</h2>
+    <label class="chk"><input type="checkbox" id="familySignup"> Allow families to sign up</label>
+    <p class="help">Off by default. When off, only the main admin can create family accounts.</p>
+    <div id="familyAdminControls" hidden>
+      <h3>Create a family account</h3>
+      <div class="grid2"><label>Parent email <input id="familyEmail" type="email" autocomplete="email"></label><label>Temporary password <input id="familyPassword" type="password" minlength="10" autocomplete="new-password"></label></div>
+      <button class="btn" type="button" id="createFamilyBtn">Create family</button><p id="familyCreateResult" class="help"></p>
+      <p><a href="../family/" target="_blank" rel="noopener">Open family page</a> · <a href="../track/" target="_blank" rel="noopener">Open child tracker</a></p>
+    </div>
     <div id="pwSection">
       <h2>Change password</h2>
       <div class="grid2">

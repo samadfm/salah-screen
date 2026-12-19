@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestFamilyScoringAndRange(t *testing.T) {
+	w := defaultFamilyWeights()
+	logs := map[string]map[string]familyLog{"2026-01-01": {}}
+	for _, p := range []string{"fajr", "zuhr", "asr", "maghrib", "isha"} {
+		logs["2026-01-01"]["c|"+p] = familyLog{Fard: "on-time"}
+	}
+	logs["2026-01-01"]["c|asr"] = familyLog{Fard: "qaza"}
+	for _, p := range []string{"fajr", "zuhr", "maghrib", "isha"} {
+		logs["2026-01-01"]["c|sunnah-"+p] = familyLog{Sunnah: true}
+	}
+	logs["2026-01-01"]["c|nafl-tahajjud"] = familyLog{Nafl: 3, MutationID: "one"}
+	score := scoreFamilyDay(logs, "c", "2026-01-01", w)
+	if score.Fard != 63 || score.Sunnah != 20 || score.Nafl != 10 || score.Total != 93 || score.OnTime != 4 || score.Qaza != 1 {
+		t.Fatalf("unexpected weighted score: %+v", score)
+	}
+	custom := scoreFamilyDay(logs, "c", "2026-01-01", familyWeights{FardOnTime: 20, FardQaza: 10, Sunnah: 10, Nafl: 10})
+	if custom.Total > 100 || custom.Total != 93.75 {
+		t.Fatalf("custom weights should preserve a score out of 100: %+v", custom)
+	}
+	avg, days, err := familyRangeAverage(logs, "c", "2026-01-01", "2026-01-02", w)
+	if err != nil || days != 2 || avg != 46.5 {
+		t.Fatalf("range average = %v over %d days, err=%v", avg, days, err)
+	}
+}
+
+func TestFamilyStorePersistsYearFilesAndSessions(t *testing.T) {
+	dir := t.TempDir()
+	store := NewJSONFamilyStore(dir)
+	f := familyRecord{ID: "family123", Email: "parent@example.org", Children: []familyChild{{ID: "child123", Name: "Ari"}}, Logs: map[string]map[string]familyLog{"2026-01-02": {"child123|fajr": {Fard: "on-time"}}}}
+	if err := store.Create(f); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(f); err != nil {
+		t.Fatal(err)
+	}
+	got, err := NewJSONFamilyStore(dir).Get(f.ID)
+	if err != nil || got.Logs["2026-01-02"]["child123|fajr"].Fard != "on-time" {
+		t.Fatalf("family data did not persist: %+v, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "families", f.ID, "logs-2026.json")); err != nil {
+		t.Fatalf("year log file missing: %v", err)
+	}
+	sess := familySession{TokenHash: hashSessionToken("secret"), FamilyID: f.ID, ChildID: "child123", Expires: time.Now().Add(time.Hour)}
+	if err := store.SaveSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := NewJSONFamilyStore(dir).Session(sess.TokenHash); !ok {
+		t.Fatal("session did not survive store restart")
+	}
+}
+
+func TestFamilySignupOffByDefaultAndCookiesCannotReachAdminAPIs(t *testing.T) {
+	dir := t.TempDir()
+	s, err := newServer(dir, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.handler()
+	if s.familySignupEnabled() {
+		t.Fatal("family sign up must default to off")
+	}
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/family/signup-account", strings.NewReader(`{"email":"parent@example.org","password":"long-password","guardian":true}`))
+	req.Header.Set("X-Salah-Screen", "1")
+	req.Header.Set("Origin", "http://localhost:8080")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("sign up while disabled: got %d", rec.Code)
+	}
+	f := familyRecord{ID: "family123", SiteID: mainSite, Code: "abcd1234", Email: "parent@example.org", Children: []familyChild{{ID: "child123", Name: "Ari", Salt: "01", Hash: "00", Iter: 1}}, Logs: map[string]map[string]familyLog{}}
+	if err := s.familyStore.Create(f); err != nil {
+		t.Fatal(err)
+	}
+	parentToken, childToken := "parent-token", "child-token"
+	for _, sess := range []familySession{{TokenHash: hashSessionToken(parentToken), FamilyID: f.ID, Expires: time.Now().Add(time.Hour)}, {TokenHash: hashSessionToken(childToken), FamilyID: f.ID, ChildID: "child123", Expires: time.Now().Add(time.Hour)}} {
+		if err := s.familyStore.SaveSession(sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	adminToken := "admin-token"
+	s.sessMu.Lock()
+	s.sessions[adminToken] = time.Now().Add(time.Hour)
+	s.sessUser[adminToken] = mainAdmin
+	s.sessMu.Unlock()
+	for _, cookieName := range []string{"salah_parent", "salah_child"} {
+		token := parentToken
+		if cookieName == "salah_child" {
+			token = childToken
+		}
+		for _, tc := range []struct{ method, path, body string }{{"PUT", "/api/config", `{}`}, {"POST", "/api/upload", `{}`}, {"GET", "/api/sites", ""}, {"GET", "/api/users", ""}, {"GET", "/api/media", ""}, {"POST", "/api/password", `{}`}} {
+			r := httptest.NewRequest(tc.method, "http://localhost:8080"+tc.path, strings.NewReader(tc.body))
+			r.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+			r.Header.Set("X-Salah-Screen", "1")
+			r.Header.Set("Origin", "http://localhost:8080")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusUnauthorized {
+				t.Errorf("%s cookie %s %s: got %d, want 401", cookieName, tc.method, tc.path, w.Code)
+			}
+		}
+	}
+	adminReq := httptest.NewRequest(http.MethodGet, "http://localhost:8080/api/family/me", nil)
+	adminReq.AddCookie(&http.Cookie{Name: "salah_session", Value: adminToken})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, adminReq)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("admin cookie read family endpoint: %d", w.Code)
+	}
+	del := httptest.NewRequest(http.MethodDelete, "http://localhost:8080/api/family/family123", nil)
+	del.AddCookie(&http.Cookie{Name: "salah_session", Value: adminToken})
+	del.Header.Set("X-Salah-Screen", "1")
+	del.Header.Set("Origin", "http://localhost:8080")
+	dw := httptest.NewRecorder()
+	h.ServeHTTP(dw, del)
+	if dw.Code != http.StatusOK {
+		t.Fatalf("main admin family delete: %d %s", dw.Code, dw.Body.String())
+	}
+}
+
+func TestOfflineTrackMutationIsAcceptedOnceAndPINLocks(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := familyRecord{ID: "family456", SiteID: mainSite, Code: "abcd5678", Children: []familyChild{{ID: "child456", Name: "Mina", Salt: "01", Hash: "00", Iter: 1}, {ID: "sibling456", Name: "Noor", Salt: "01", Hash: "00", Iter: 1}}, Logs: map[string]map[string]familyLog{}}
+	if err := s.familyStore.Create(f); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	date := now.Format("2006-01-02")
+	other := familyRecord{ID: "family789", SiteID: mainSite, Children: []familyChild{{ID: "other789", Name: "Sam"}}, Logs: map[string]map[string]familyLog{date: {"other789|maghrib": {Fard: "on-time"}}}}
+	if err := s.familyStore.Create(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.familyStore.Save(other); err != nil {
+		t.Fatal(err)
+	}
+	f.Logs = map[string]map[string]familyLog{date: {"sibling456|isha": {Fard: "on-time"}}}
+	if err := s.familyStore.Save(f); err != nil {
+		t.Fatal(err)
+	}
+	h := s.handler()
+	token := "track-token"
+	if err := s.familyStore.SaveSession(familySession{TokenHash: hashSessionToken(token), FamilyID: f.ID, ChildID: "child456", Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"date":"` + date + `","prayer":"fajr","value":"on-time","mutationId":"offline-uuid","loggedAt":"` + now.Format(time.RFC3339) + `","prayerEnd":"` + now.Add(time.Hour).Format(time.RFC3339) + `"}`
+	for i := 0; i < 2; i++ {
+		r := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/track/log", strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: "salah_child", Value: token})
+		r.Header.Set("X-Salah-Screen", "1")
+		r.Header.Set("Origin", "http://localhost:8080")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("queued log attempt %d returned %d: %s", i, w.Code, w.Body.String())
+		}
+	}
+	stored, err := s.familyStore.Get(f.ID)
+	if err != nil || stored.Logs[date]["child456|fajr"].Fard != "on-time" || len(stored.Logs[date]["child456|fajr"].MutationIDs) != 1 {
+		t.Fatalf("offline log did not persist exactly once: %+v, %v", stored, err)
+	}
+	logsReq := httptest.NewRequest(http.MethodGet, "http://localhost:8080/api/track/logs?family=family789", nil)
+	logsReq.AddCookie(&http.Cookie{Name: "salah_child", Value: token})
+	logsRec := httptest.NewRecorder()
+	h.ServeHTTP(logsRec, logsReq)
+	var visible struct {
+		Logs map[string]map[string]familyLog `json:"logs"`
+	}
+	if err := json.Unmarshal(logsRec.Body.Bytes(), &visible); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := visible.Logs[date]["isha"]; ok {
+		t.Fatal("child can read a sibling's log")
+	}
+	if _, ok := visible.Logs[date]["maghrib"]; ok {
+		t.Fatal("child can read another family's log")
+	}
+	familyReq := httptest.NewRequest(http.MethodGet, "http://localhost:8080/api/family/me", nil)
+	familyReq.AddCookie(&http.Cookie{Name: "salah_child", Value: token})
+	familyRec := httptest.NewRecorder()
+	h.ServeHTTP(familyRec, familyReq)
+	if familyRec.Code != http.StatusUnauthorized {
+		t.Fatalf("child can read parent family data: %d", familyRec.Code)
+	}
+	for i := 0; i < 5; i++ {
+		r := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/track/login", strings.NewReader(`{"code":"abcd5678","name":"Mina","pin":"999999"}`))
+		r.Header.Set("X-Salah-Screen", "1")
+		r.Header.Set("Origin", "http://localhost:8080")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if i < 4 && w.Code != http.StatusUnauthorized {
+			t.Fatalf("wrong PIN attempt %d returned %d", i+1, w.Code)
+		}
+	}
+	if !childPinLocked("family456:child456") {
+		t.Fatal("five wrong PINs did not trigger a child lockout")
+	}
+}

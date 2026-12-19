@@ -64,6 +64,9 @@
     api('GET', 'me').then(function (j) {
       me = j;
       if (me.main) checkUpdate(serverVersion);
+      $('familySignup').disabled = !me.main;
+      $('familyAdminControls').hidden = !me.main;
+      if (me.main) api('GET', 'family/signup').then(function (v) { $('familySignup').checked = !!v.enabled; }).catch(function () { });
       var sites = me.sites || [], saved = '';
       try { saved = localStorage.getItem('salahscreen.adminSite') || ''; } catch (e) { }
       site = sites.some(function (x) { return x.id === saved; }) ? saved : (sites[0] ? sites[0].id : 'main');
@@ -405,5 +408,11 @@
   $('pwBtn').onclick = function () {
     api('POST', 'password', { password: $('curPw').value, newPassword: $('newPw').value })
       .then(function () { $('curPw').value = $('newPw').value = ''; msg('Password changed.'); }).catch(function (e) { msg(e.message, true); });
+  };
+  $('familySignup').onchange = function () {
+    api('PUT', 'family/signup', { enabled: this.checked }).then(function () { msg('Family sign up setting saved.'); }).catch(function (e) { this.checked = !this.checked; msg(e.message, true); }.bind(this));
+  };
+  $('createFamilyBtn').onclick = function () {
+    api('POST','family',{email:$('familyEmail').value,password:$('familyPassword').value}).then(function(j){$('familyPassword').value='';$('familyCreateResult').textContent='Family created. Family code: '+j.code;}).catch(function(e){$('familyCreateResult').textContent=e.message;});
   };
 })();

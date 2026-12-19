@@ -7,6 +7,7 @@ install
 *.exe
 *.test
 tests/ui/out
+tests/ui
 salah-screen
 README.md
 CONTRIBUTING.md

@@ -65,6 +65,8 @@ body{background:var(--bg);color:var(--text);font-family:system-ui,"Segoe UI",Rob
 .slide .s-title{font-size:min(3.6vh,2.2vw);font-weight:800;color:var(--accent)}
 .slide .s-body{font-size:min(3.4vh,2.1vw);line-height:1.4;white-space:pre-wrap;overflow:hidden;flex:1}
 .slide .s-body.ar{font-size:min(4.6vh,2.8vw);direction:rtl;text-align:right;line-height:1.7}
+.slide .s-body.slow-scroll{overflow-y:auto;overflow-wrap:anywhere;scrollbar-width:none}
+.slide .s-body.slow-scroll::-webkit-scrollbar{display:none}
 .slide .s-src{font-size:min(2.3vh,1.45vw);color:var(--muted)}
 .slide.img{padding:1vh}
 .slide.img img{flex:1;min-height:0;width:100%;object-fit:contain}

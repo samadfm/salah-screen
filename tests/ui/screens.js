@@ -13,7 +13,7 @@ const outDir = path.join(__dirname, 'out');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'salah-screen-ui-'));
 const port = Number(process.env.SALAH_UI_PORT || 18080);
 const baseURL = `http://127.0.0.1:${port}`;
-const widths = [360, 390, 768, 1024, 1366, 1920, 2560];
+const widths = [320, 360, 390, 768, 1024, 1366, 1920, 2560];
 
 function waitForServer(proc) {
   return new Promise((resolve, reject) => {
@@ -111,7 +111,7 @@ async function main() {
       if (adminFailures.length) throw new Error(`admin ${width}px:\n${adminFailures.join('\n')}`);
     }
     await admin.close();
-    for (const pageName of ['display']) {
+    for (const pageName of ['display', 'family', 'track']) {
       for (const width of widths) {
         for (const orientation of ['portrait', 'landscape']) {
           const height = orientation === 'portrait' ? Math.max(640, Math.round(width * 1.65)) : Math.max(320, Math.round(width * 0.5625));

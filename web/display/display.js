@@ -288,6 +288,40 @@
     return true;
   }
 
+  function fitSlideText(body, node) {
+    var size = Math.max(parseFloat(getComputedStyle(body).fontSize) || 24, 18);
+    body.style.fontSize = size + 'px';
+    while (size < 180 && body.scrollHeight <= body.clientHeight) {
+      size += 2;
+      body.style.fontSize = size + 'px';
+    }
+    if (body.scrollHeight > body.clientHeight) {
+      size -= 2;
+      body.style.fontSize = size + 'px';
+      while (size > 18 && body.scrollHeight > body.clientHeight) {
+        size -= 2;
+        body.style.fontSize = size + 'px';
+      }
+    }
+    if (body.scrollHeight > body.clientHeight) {
+      body.classList.add('slow-scroll');
+    }
+  }
+  function startSlideText(node) {
+    var body = node.querySelector('.s-body.slow-scroll');
+    if (!body) return;
+    var timer = setInterval(function () {
+      if (!node.isConnected || !node.classList.contains('on')) { clearInterval(timer); return; }
+      if (body.dataset.pause) return;
+      var end = body.scrollHeight - body.clientHeight;
+      if (body.scrollTop < end) body.scrollTop = Math.min(end, body.scrollTop + 1);
+      else {
+        body.dataset.pause = '1';
+        setTimeout(function () { if (node.isConnected) body.scrollTop = 0; body.dataset.pause = ''; }, 1200);
+      }
+    }, 70);
+  }
+
   function buildSlides(force) {
     var panel = $('panel'), p = M.zoneParts(new Date(), cfg.location.tz), d = cfg.display;
     var list = [];
@@ -310,15 +344,18 @@
       } else {
         if (s.title) node.appendChild(el('div', 's-title', s.title));
         var body = el('div', 's-body', s.body || '');
+        body.dir = 'auto';
         if (/[؀-ۿ]/.test(s.body || '') && !/[A-Za-z]/.test(s.body || '')) body.classList.add('ar');
         node.appendChild(body);
         if (s.source) node.appendChild(el('div', 's-src', s.source));
       }
       panel.appendChild(node);
+      var slideBody = node.querySelector('.s-body');
+      if (slideBody) fitSlideText(slideBody, node);
       return { def: s, node: node };
     });
     slideIdx = 0;
-    if (slides.length) { slides[0].node.classList.add('on'); scheduleNext(); }
+    if (slides.length) { slides[0].node.classList.add('on'); startSlideText(slides[0].node); scheduleNext(); }
   }
   function stopSlides() { clearTimeout(slideTimer); slideTimer = null; }
   function scheduleNext() {
@@ -330,6 +367,7 @@
       slides[slideIdx].node.classList.remove('on');
       slideIdx = (slideIdx + 1) % slides.length;
       slides[slideIdx].node.classList.add('on');
+      startSlideText(slides[slideIdx].node);
       scheduleNext();
     }, secs * 1000);
   }
