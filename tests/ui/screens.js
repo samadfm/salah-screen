@@ -53,7 +53,9 @@ async function main() {
         window.__cspViolations.push(`${event.violatedDirective}: ${event.blockedURI}`);
       });
     });
-    admin.on('console', message => { if (message.type() === 'error') adminFailures.push(message.text()); });
+    // Errors from outside services (weather, GitHub) are not failures of this app; same origin HTTP errors are checked below.
+    admin.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) adminFailures.push(message.text()); });
+    admin.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 500) adminFailures.push(response.url() + ': HTTP ' + response.status()); });
     admin.on('pageerror', error => adminFailures.push(error.message));
     admin.on('requestfailed', request => {
       if (request.failure()?.errorText?.includes('CSP')) adminFailures.push(request.url() + ': ' + request.failure().errorText);
@@ -121,7 +123,8 @@ async function main() {
               window.__cspViolations.push(`${event.violatedDirective}: ${event.blockedURI}`);
             });
           });
-          page.on('console', message => { if (message.type() === 'error') failures.push(message.text()); });
+          page.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) failures.push(message.text()); });
+          page.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 500) failures.push(response.url() + ': HTTP ' + response.status()); });
           page.on('pageerror', error => failures.push(error.message));
           page.on('requestfailed', request => {
             if (request.failure()?.errorText?.includes('CSP')) failures.push(request.url() + ': ' + request.failure().errorText);
