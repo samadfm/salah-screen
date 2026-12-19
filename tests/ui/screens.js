@@ -1,0 +1,94 @@
+// Responsive screenshots and horizontal overflow checks for the admin and display.
+// Run with Node.js and Playwright installed: node tests/ui/screens.js
+'use strict';
+
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const root = path.resolve(__dirname, '../..');
+const outDir = path.join(__dirname, 'out');
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'salah-screen-ui-'));
+const port = Number(process.env.SALAH_UI_PORT || 18080);
+const baseURL = `http://127.0.0.1:${port}`;
+const widths = [360, 390, 768, 1024, 1366, 1920];
+
+function waitForServer(proc) {
+  return new Promise((resolve, reject) => {
+    let output = '';
+    const timer = setTimeout(() => reject(new Error(`Server did not start: ${output}`)), 30000);
+    proc.stdout.on('data', chunk => { output += chunk.toString(); });
+    proc.stderr.on('data', chunk => { output += chunk.toString(); });
+    const poll = async () => {
+      try {
+        const response = await fetch(`${baseURL}/display/`);
+        if (response.ok) { clearTimeout(timer); resolve(); return; }
+      } catch (_) { /* server is still starting */ }
+      if (proc.exitCode !== null) { clearTimeout(timer); reject(new Error(`Server exited: ${output}`)); return; }
+      setTimeout(poll, 200);
+    };
+    poll();
+  });
+}
+
+async function main() {
+  fs.mkdirSync(outDir, { recursive: true });
+  const server = spawn('go', ['run', '.', '-listen', `127.0.0.1:${port}`, '-data', dataDir], {
+    cwd: root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
+  });
+  let browser;
+  try {
+    await waitForServer(server);
+    browser = await chromium.launch({ headless: true });
+    for (const pageName of ['admin', 'display']) {
+      for (const width of widths) {
+        for (const orientation of ['portrait', 'landscape']) {
+          const height = orientation === 'portrait' ? Math.max(640, Math.round(width * 1.65)) : Math.max(320, Math.round(width * 0.5625));
+          const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+          const failures = [];
+          await page.addInitScript(() => {
+            window.__cspViolations = [];
+            document.addEventListener('securitypolicyviolation', event => {
+              window.__cspViolations.push(`${event.violatedDirective}: ${event.blockedURI}`);
+            });
+          });
+          page.on('console', message => {
+            if (message.type() === 'error' && /content security policy|refused to apply inline style|violat/i.test(message.text())) failures.push(message.text());
+          });
+          page.on('pageerror', error => failures.push(error.message));
+          page.on('requestfailed', request => {
+            if (request.failure()?.errorText?.includes('CSP')) failures.push(request.url() + ': ' + request.failure().errorText);
+          });
+          await page.goto(`${baseURL}/${pageName}/`, { waitUntil: 'networkidle' });
+          await page.waitForTimeout(400);
+          if (pageName === 'admin' && width < 600 && await page.locator('#liveToggle').isVisible()) {
+            await page.locator('#liveToggle').click();
+            await page.waitForTimeout(150);
+          }
+          const dimensions = await page.evaluate(() => ({
+            windowWidth: window.innerWidth,
+            documentWidth: document.documentElement.scrollWidth,
+            bodyWidth: document.body.scrollWidth,
+            cspViolations: window.__cspViolations
+          }));
+          if (dimensions.documentWidth > dimensions.windowWidth || dimensions.bodyWidth > dimensions.windowWidth) {
+            failures.push(`Horizontal overflow: ${JSON.stringify(dimensions)}`);
+          }
+          if (dimensions.cspViolations.length) failures.push(`CSP violations: ${dimensions.cspViolations.join(', ')}`);
+          if (failures.length) throw new Error(`${pageName} ${width}px ${orientation}:\n${failures.join('\n')}`);
+          await page.screenshot({ path: path.join(outDir, `${pageName}-${width}-${orientation}.png`), fullPage: false });
+          await page.close();
+        }
+      }
+    }
+    process.stdout.write(`Screenshots saved to ${outDir}\n`);
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

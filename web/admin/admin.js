@@ -215,7 +215,7 @@
   $('appView').addEventListener('change', queueLive);
   window.addEventListener('resize', scaleLive);
   window.addEventListener('message', function (ev) { if (ev.origin === location.origin && ev.data && ev.data.type === 'salah-preview-ready') { scaleLive(); sendLive(); } });
-  $('liveToggle').onclick = function () { var w = $('liveWrap'); w.hidden = !w.hidden; this.textContent = w.hidden ? 'Show' : 'Hide'; if (!w.hidden) { scaleLive(); sendLive(); } };
+  $('liveToggle').onclick = function () { var box = document.querySelector('.live'), open = box.classList.toggle('preview-open'); this.textContent = open ? 'Hide preview' : 'Show preview'; this.setAttribute('aria-expanded', String(open)); if (open) { scaleLive(); sendLive(); } };
 
   /* ---------- save ---------- */
   $('saveBtn').onclick = function () {

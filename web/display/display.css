@@ -131,3 +131,77 @@ body.covered #app{visibility:hidden}
 }
 
 .adhan-tap { position: fixed; left: 50%; bottom: 4vh; transform: translateX(-50%); z-index: 50; font: inherit; font-size: 2.2vh; padding: 1.2vh 2.4vh; border: 0; border-radius: 99px; background: var(--accent, #0b7a5a); color: #fff; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
+
+/* Fluid sizing for small phones through large television panels. */
+html,body{width:100%;height:100%;min-height:100%;overflow:hidden}
+#app{width:100%;height:100dvh;min-height:0;padding:clamp(6px,2.2vh,28px) clamp(8px,2.6vw,48px) clamp(5px,1.6vh,22px);gap:clamp(4px,1.4vh,20px)}
+.top,.next,.ramadan,.main,.foot{min-width:0;max-width:100%}
+.brand,.dates,.nx-left,.nx-right,.row>div,.panel,.table{min-width:0}
+.clock{font-size:clamp(2rem,min(18vh,12vw),10rem);max-width:100%;white-space:nowrap}
+.site{font-size:clamp(.8rem,min(3.4vh,2.1vw),2rem)}
+.dates .g{font-size:clamp(.9rem,min(4vh,2.5vw),2.25rem)}
+.dates .h{font-size:clamp(.8rem,min(3.3vh,2vw),1.85rem)}
+.dates .loc{font-size:clamp(.75rem,min(2.5vh,1.55vw),1.4rem)}
+.next .lbl{font-size:clamp(.72rem,min(2.6vh,1.6vw),1.45rem)}
+.next .nm{font-size:clamp(1rem,min(5vh,3.1vw),2.8rem)}
+.next .cd{font-size:clamp(1.1rem,min(6vh,3.8vw),3.4rem)}
+.next .nx-right{font-size:clamp(.75rem,min(2.8vh,1.75vw),1.6rem)}
+.ramadan{flex-wrap:wrap;font-size:clamp(.8rem,min(3.4vh,2.1vw),1.9rem)}
+.hd span{font-size:clamp(.65rem,min(2.3vh,1.45vw),1.3rem)}
+.row>div{font-size:clamp(.82rem,min(4.3vh,2.6vw),2.4rem);overflow-wrap:anywhere}
+.row .sub{font-size:clamp(.65rem,min(1.8vh,1.1vw),1rem)}
+.row.info>div{font-size:clamp(.8rem,min(3.4vh,2.1vw),1.9rem)}
+.slide .s-title{font-size:clamp(.9rem,min(3.6vh,2.2vw),2rem)}
+.slide .s-body{font-size:clamp(.85rem,min(3.4vh,2.1vw),1.9rem);overflow-wrap:anywhere}
+.slide .s-body.ar{font-size:clamp(1rem,min(4.6vh,2.8vw),2.6rem)}
+.w-temp{font-size:clamp(2rem,min(12vh,7.4vw),6.75rem)}
+.w-desc{font-size:clamp(.9rem,min(3.6vh,2.3vw),2rem)}
+.w-sub,.slide .s-src,.w-hr .p{font-size:clamp(.7rem,min(2.3vh,1.45vw),1.3rem)}
+.w-hr .h{font-size:clamp(.72rem,min(3vh,1.9vw),1.7rem)}
+.w-hr .t{font-size:clamp(.9rem,min(4.2vh,2.7vw),2.4rem)}
+.info{font-size:clamp(.68rem,min(2.2vh,1.4vw),1.25rem);gap:8px}
+.ticker{font-size:clamp(.82rem,min(3vh,1.9vw),1.7rem)}
+.ov-title{font-size:clamp(1.5rem,min(8vh,5vw),4.5rem);overflow-wrap:anywhere}
+.ov-sub{font-size:clamp(.9rem,min(4.5vh,2.8vw),2.5rem)}
+.night-time{max-width:96vw;font-size:clamp(3rem,min(24vh,15vw),13.5rem)}
+.hint{font-size:clamp(.75rem,min(2.4vh,1.5vw),1.35rem)}
+.adhan-tap{font-size:clamp(.85rem,2.2vh,1.25rem);padding:clamp(8px,1.2vh,14px) clamp(14px,2.4vh,28px)}
+@media(orientation:portrait){
+  #app{padding:1vh 2vw;gap:.8vh}
+  .top{flex-direction:row;align-items:center;gap:2vw}
+  .brand{align-items:center;gap:1vw}
+  .clock{font-size:clamp(2rem,12vw,8rem)}
+  .dates{text-align:right;padding:0}
+  .main{flex-direction:column;gap:.8vh}
+  .table{flex:1.6 1 0}
+  .row>div{font-size:clamp(.75rem,4vw,2rem)}
+  .hd span{font-size:clamp(.62rem,2.2vw,1rem)}
+  .next{gap:1vw;padding:.6vh 2vw}
+  .next .nm{font-size:clamp(1rem,4.5vw,2rem)}
+  .next .cd{font-size:clamp(1.1rem,5vw,2.4rem)}
+  .next .nx-right{font-size:clamp(.65rem,2.5vw,1.2rem)}
+  .next .lbl{font-size:clamp(.6rem,2vw,1rem)}
+  .slide .s-title{font-size:clamp(.85rem,3.7vw,1.6rem)}
+  .slide .s-body{font-size:clamp(.78rem,3.2vw,1.4rem)}
+  .w-temp{font-size:clamp(1.8rem,10vw,4rem)}
+  .w-desc{font-size:clamp(.8rem,3.5vw,1.5rem)}
+  .w-sub,.w-hr .p{font-size:clamp(.62rem,2.2vw,1rem)}
+  .w-hr .h{font-size:clamp(.68rem,2.7vw,1.2rem)}
+  .w-hr .t{font-size:clamp(.8rem,3.5vw,1.5rem)}
+  .site{font-size:clamp(.7rem,3vw,1.4rem)}
+  .dates .g{font-size:clamp(.7rem,3.4vw,1.5rem)}
+  .dates .h{font-size:clamp(.65rem,2.8vw,1.25rem)}
+  .dates .loc{font-size:clamp(.6rem,2.3vw,1rem)}
+  .info{font-size:clamp(.58rem,2vw,.95rem)}
+  .row.info>div{font-size:clamp(.72rem,3vw,1.3rem)}
+}
+@media(max-height:420px){
+  #app{padding:4px 8px;gap:4px}
+  #logo{height:8vh}
+  .top{align-items:center}
+  .clock{font-size:min(13vh,12vw)}
+  .rows{gap:2px}
+  .row{border-width:1px}
+  .next{padding:3px 10px}
+  .foot .ticker{margin-bottom:2px;padding:2px 0}
+}

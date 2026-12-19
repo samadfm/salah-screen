@@ -435,9 +435,14 @@ func (s *server) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 	id := base
 	for i := 2; s.sites[id] != nil; i++ {
 		id = base + "-" + strconv.Itoa(i)
-		if i > 50 {
-			httpError(w, http.StatusInternalServerError, "could not create site")
-			return
+		if i >= 6 {
+			for {
+				id = base + "-" + randomHex(2)
+				if s.sites[id] == nil {
+					break
+				}
+			}
+			break
 		}
 	}
 	// A new site starts in masjid mode with the location and calculation of the main site,

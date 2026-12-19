@@ -49,3 +49,42 @@ code{background:var(--bg);padding:2px 5px;border-radius:4px;font-size:.85em;word
 .sitebar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.sitebar label{margin:0;display:flex;align-items:center;gap:8px}.sitebar .btn{margin-left:auto}
 .adm-row{border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0}.adm-row b{margin-right:8px}.adm-row code{word-break:break-all;font-size:12px}
 .adm-row .row-btns{margin-top:6px}.adm-row select{width:auto}
+
+/* Narrow screens keep every control inside the viewport and clear the fixed save bar. */
+body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+.card{width:calc(100% - 32px);min-width:0}
+.tabs{max-width:100%;overscroll-behavior-x:contain;scrollbar-width:thin}
+.tabs button,.btn{min-height:44px}
+.savebar{min-height:76px;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+.grid2,.grid3{min-width:0}
+.iq-row{min-width:0}
+.iq-row>*{min-width:0}
+.live-frame iframe{max-width:none}
+.adm-row,.sitebar,.live-head{min-width:0;overflow-wrap:anywhere}
+.adm-row code{display:inline-block;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#newSiteName{min-width:0;flex:1 1 220px}
+.sitebar label{min-width:0;flex-wrap:wrap}
+.sitebar select{min-width:0}
+.preview-toggle{display:none;margin:10px 8px}
+@media(max-width:599px){
+  .grid2,.grid3{grid-template-columns:minmax(0,1fr)}
+  input,select,textarea{width:100%;min-width:0;min-height:44px;font-size:16px}
+  input[type=checkbox]{width:44px;min-height:44px;height:44px;flex:none}
+  .adm-row select{width:100%}
+  input[type=color]{height:44px}
+  .iq-row{grid-template-columns:minmax(0,1fr)}
+  .iq-row b{margin-top:8px}
+  .live{display:none}
+  .live.preview-open{display:block}
+  .preview-toggle{display:inline-block}
+  .live-frame{aspect-ratio:16/9}
+  .bar{flex-wrap:wrap}
+  .actions{flex-wrap:wrap}
+  .card{margin:10px 8px;width:calc(100% - 16px);padding:12px}
+  .banner{margin:10px 8px}
+  .tabs{padding:10px 8px 0}
+  .tabs button{padding:7px 12px}
+  .sitebar .btn{margin-left:0}
+  .sitebar label{width:100%}
+  .narrow{margin:20px 8px;width:calc(100% - 16px)}
+}

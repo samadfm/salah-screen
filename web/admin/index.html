@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.github.com; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.github.com; base-uri 'none'; form-action 'self'">
 <title>Salah Screen admin</title>
 <link rel="stylesheet" href="admin.css">
 </head>
@@ -41,9 +41,10 @@
     <a id="screenLink" class="btn ghost" target="_blank" rel="noopener" href="../display/">Open this screen</a>
   </section>
   <section class="card live">
-    <div class="live-head"><h2>Live preview</h2><span class="help">Shows your changes before you press Save.</span><button class="btn ghost" type="button" id="liveToggle">Hide</button></div>
+    <div class="live-head"><h2>Live preview</h2><span class="help">Shows your changes before you press Save.</span></div>
     <div class="live-frame" id="liveWrap"><iframe id="liveFrame" title="Screen preview" src="../display/?preview=1" tabindex="-1"></iframe></div>
   </section>
+  <button class="btn ghost preview-toggle" type="button" id="liveToggle" aria-expanded="false">Show preview</button>
   <nav class="tabs" id="tabs">
     <button data-tab="general" class="on">General</button>
     <button data-tab="location">Location</button>
