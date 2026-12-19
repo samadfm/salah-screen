@@ -299,20 +299,37 @@
 
   /* ---------- images ---------- */
   function uploadImage(file) {
+    return scaleUploadImage(file).then(function (scaled) {
     if (serverMode) {
-      var fd = new FormData(); fd.append('file', file);
+      var fd = new FormData(); fd.append('file', scaled);
       return fetch('../api/upload', { method: 'POST', headers: { 'X-Salah-Screen': '1' }, body: fd }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j.url; }); });
     }
     return new Promise(function (res, rej) { // browser only: shrink and keep as data URL
-      var img = new Image(), url = URL.createObjectURL(file);
+      var img = new Image(), url = URL.createObjectURL(scaled);
       img.onload = function () {
-        var s = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        var s = Math.min(1, 2560 / Math.max(img.width, img.height)), c = document.createElement('canvas');
         c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
         res(c.toDataURL('image/jpeg', 0.85));
       };
       img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('Could not read that image')); };
       img.src = url;
+    }); });
+  }
+  function scaleUploadImage(file) {
+    return new Promise(function (resolve, reject) {
+      var image = new Image(), url = URL.createObjectURL(file);
+      image.onload = function () {
+        URL.revokeObjectURL(url);
+        var longest = Math.max(image.naturalWidth, image.naturalHeight);
+        if (longest <= 2560) { resolve(file); return; }
+        var scale = 2560 / longest, canvas = document.createElement('canvas');
+        canvas.width = Math.round(image.naturalWidth * scale); canvas.height = Math.round(image.naturalHeight * scale);
+        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(function (blob) { if (!blob) { reject(new Error('Could not resize that image')); return; } resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' })); }, 'image/jpeg', 0.9);
+      };
+      image.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not read that image')); };
+      image.src = url;
     });
   }
   function showLogo() {
@@ -365,9 +382,11 @@
     (Array.isArray(cfg.slides) ? cfg.slides : []).forEach(function (s, i) {
       var n = $('slideTpl').content.firstElementChild.cloneNode(true);
       var q = function (c) { return n.querySelector(c); };
-      var isImg = s.type === 'image';
-      q('.s-kind').textContent = isImg ? 'Image slide' : 'Text slide';
-      Array.prototype.forEach.call(n.querySelectorAll(isImg ? '.only-text' : '.only-image'), function (x) { x.hidden = true; });
+      var isImg = s.type === 'image' || s.type === 'image-text', hasText = s.type !== 'image';
+      q('.slide-preview').classList.add(isImg ? (hasText ? 'preview-image-text' : 'preview-image') : 'preview-text');
+      q('.s-kind').textContent = s.type === 'image-text' ? 'Image with text slide' : isImg ? 'Image slide' : 'Text slide';
+      Array.prototype.forEach.call(n.querySelectorAll('.only-text'), function (x) { x.hidden = !hasText; });
+      Array.prototype.forEach.call(n.querySelectorAll('.only-image'), function (x) { x.hidden = !isImg; });
       q('.s-enabled').checked = s.enabled !== false;
       q('.s-title').value = s.title || ''; q('.s-body').value = s.body || ''; q('.s-source').value = s.source || '';
       q('.s-from').value = s.from || ''; q('.s-to').value = s.to || ''; q('.s-dur').value = s.duration || '';
@@ -383,6 +402,14 @@
       function bind(cls, key, num) { q(cls).oninput = function () { s[key] = num ? (Math.max(5, Number(this.value)) || undefined) : this.value; }; }
       bind('.s-title', 'title'); bind('.s-body', 'body'); bind('.s-source', 'source'); bind('.s-from', 'from'); bind('.s-to', 'to'); bind('.s-dur', 'duration', true);
       q('.s-enabled').onchange = function () { s.enabled = this.checked; };
+      function updateSlidePreview() {
+        q('.sp-title').textContent = s.title || ''; q('.sp-body').textContent = s.body || ''; q('.sp-source').textContent = s.source || '';
+        q('.sp-img').style.backgroundImage = M.safeImg(s.image) ? 'url("' + M.safeImg(s.image).replace(/"/g, '') + '")' : '';
+        q('.sp-img').hidden = !isImg || !M.safeImg(s.image);
+        q('.sp-body').dir = 'auto';
+      }
+      ['.s-title','.s-body','.s-source'].forEach(function (selector) { q(selector).addEventListener('input', updateSlidePreview); });
+      updateSlidePreview();
       q('.s-file').onchange = function () { var f = this.files[0]; if (!f) return; uploadImage(f).then(function (u) { s.image = u; renderSlides(); msg('Image added. Press Save.'); }).catch(function (e) { msg(e.message, true); }); };
       q('.s-del').onclick = function () { cfg.slides.splice(i, 1); renderSlides(); };
       q('.s-up').onclick = function () { if (i > 0) { cfg.slides.splice(i - 1, 0, cfg.slides.splice(i, 1)[0]); renderSlides(); } };
@@ -393,6 +420,7 @@
   function addSlide(type) { cfg.slides = Array.isArray(cfg.slides) ? cfg.slides : []; cfg.slides.push({ id: Date.now().toString(36), type: type, enabled: true, days: [] }); renderSlides(); }
   $('addText').onclick = function () { addSlide('text'); };
   $('addImage').onclick = function () { addSlide('image'); };
+  $('addImageText').onclick = function () { addSlide('image-text'); };
 
   /* ---------- backup and password ---------- */
   $('exportBtn').onclick = function () {

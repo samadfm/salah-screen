@@ -63,6 +63,58 @@ func TestFamilyStorePersistsYearFilesAndSessions(t *testing.T) {
 	}
 }
 
+func TestFamilyScreenRequiresKeyHomeModeAndReturnsOnlyStars(t *testing.T) {
+	dir := t.TempDir()
+	s, err := newServer(dir, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.setSiteConfig(mainSite, []byte(`{"site":{"mode":"home"},"location":{"tz":"UTC"}}`))
+	key := "0123456789abcdef0123456789abcdef"
+	now := time.Now().UTC()
+	weekStart := time.Date(now.Year(), now.Month(), now.Day()-((int(now.Weekday())+6)%7), 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+	f := familyRecord{ID: "screenfamily", SiteID: mainSite, ShowHome: true, ScreenKeyHash: hashSessionToken(key), Email: "private@example.org", Code: "secretcode", Children: []familyChild{{ID: "child1", Name: "Ari Example", Colour: "blue", Salt: "never", Hash: "never"}}, Logs: map[string]map[string]familyLog{weekStart: {"child1|fajr": {Fard: "on-time"}, "child1|zuhr": {Fard: "qaza"}, "child1|sunnah-fajr": {Sunnah: true}}}}
+	if err := s.familyStore.Create(f); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.familyStore.Save(f); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "http://localhost:8080"+path, nil)
+		r.RemoteAddr = "192.0.2.44:1234"
+		w := httptest.NewRecorder()
+		s.handler().ServeHTTP(w, r)
+		return w
+	}
+	if got := get("/api/family/screen?site=main&key=wrong"); got.Code != http.StatusNotFound {
+		t.Fatalf("wrong key status %d", got.Code)
+	}
+	good := get("/api/family/screen?site=main&key=" + key)
+	if good.Code != http.StatusOK {
+		t.Fatalf("good key status %d: %s", good.Code, good.Body.String())
+	}
+	var public map[string]any
+	if err := json.Unmarshal(good.Body.Bytes(), &public); err != nil {
+		t.Fatal(err)
+	}
+	body := good.Body.String()
+	for _, secret := range []string{"private@example.org", "secretcode", "never", "score", "logs"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("public summary includes %q: %s", secret, body)
+		}
+	}
+	children := public["children"].([]any)
+	row := children[0].(map[string]any)
+	if row["name"] != "Ari" || row["colour"] != "blue" || row["total"].(float64) != 2 {
+		t.Fatalf("unexpected public child summary: %#v", row)
+	}
+	s.setSiteConfig(mainSite, []byte(`{"site":{"mode":"masjid"}}`))
+	if got := get("/api/family/screen?site=main&key=" + key); got.Code != http.StatusNotFound {
+		t.Fatalf("masjid mode status %d", got.Code)
+	}
+}
+
 func TestFamilySignupOffByDefaultAndCookiesCannotReachAdminAPIs(t *testing.T) {
 	dir := t.TempDir()
 	s, err := newServer(dir, nil, false)

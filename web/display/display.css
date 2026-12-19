@@ -71,6 +71,22 @@ body{background:var(--bg);color:var(--text);font-family:system-ui,"Segoe UI",Rob
 .slide.img{padding:1vh}
 .slide.img img{flex:1;min-height:0;width:100%;object-fit:contain}
 .slide.img .s-src{text-align:center}
+.slide.family-stars{padding:2vh 1.6vw}
+.family-week{display:flex;flex:1;min-height:0;flex-direction:column;justify-content:space-evenly;gap:.8vh}
+.family-days,.family-row,.family-circles{display:flex;align-items:center;justify-content:space-between;gap:.5vw}
+.family-days{margin-left:20%;color:var(--muted);font-size:clamp(.65rem,1.2vw,1rem)}
+.family-name{max-width:20%;overflow:hidden;text-overflow:ellipsis;font-size:clamp(.8rem,1.5vw,1.3rem)}
+.family-circles{flex:1;min-width:0}
+.family-day{display:grid;grid-template-columns:repeat(5,minmax(3px,1fr));gap:1px;position:relative;width:clamp(18px,3vw,36px);aspect-ratio:1;border:1px solid var(--line);border-radius:50%;padding:3px}
+.family-day i{display:block;border-radius:50%;background:var(--line)}
+.family-day i.filled{background:var(--accent)}
+.family-day small{position:absolute;right:-3px;top:-5px;color:#e0a900;font-size:clamp(.45rem,.8vw,.7rem)}
+.family-total{font-size:clamp(.65rem,1.1vw,.95rem);white-space:nowrap}
+.slide.image-text{padding:1.2vh 1vw;align-items:center;justify-content:center}
+.it-image{width:38%;height:100%;min-height:0;object-fit:contain}
+.it-content{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;gap:1vh;overflow:hidden}
+.it-content .s-body{overflow:hidden}
+@media(orientation:portrait){.slide.image-text{flex-direction:column}.it-image{width:100%;height:42%;flex:none}.it-content{width:100%;flex:1}}
 .w-now{display:flex;align-items:center;gap:1vw}
 .w-ico{width:12vh;height:12vh;flex:none}
 .w-temp{font-size:min(12vh,7.4vw);font-weight:800;line-height:.85;font-variant-numeric:tabular-nums}

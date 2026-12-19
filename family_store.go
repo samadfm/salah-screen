@@ -34,18 +34,19 @@ type FamilyStore interface {
 }
 
 type familyRecord struct {
-	ID        string                          `json:"id"`
-	SiteID    string                          `json:"siteId"`
-	Code      string                          `json:"code"`
-	Email     string                          `json:"email"`
-	Salt      string                          `json:"salt"`
-	Hash      string                          `json:"hash"`
-	Iter      int                             `json:"iter"`
-	ShowScore bool                            `json:"showScore"`
-	ShowHome  bool                            `json:"showHome"`
-	Weights   familyWeights                   `json:"weights"`
-	Children  []familyChild                   `json:"children"`
-	Logs      map[string]map[string]familyLog `json:"logs,omitempty"`
+	ID            string                          `json:"id"`
+	SiteID        string                          `json:"siteId"`
+	Code          string                          `json:"code"`
+	Email         string                          `json:"email"`
+	Salt          string                          `json:"salt"`
+	Hash          string                          `json:"hash"`
+	Iter          int                             `json:"iter"`
+	ShowScore     bool                            `json:"showScore"`
+	ShowHome      bool                            `json:"showHome"`
+	ScreenKeyHash string                          `json:"screenKeyHash,omitempty"`
+	Weights       familyWeights                   `json:"weights"`
+	Children      []familyChild                   `json:"children"`
+	Logs          map[string]map[string]familyLog `json:"logs,omitempty"`
 }
 type familyChild struct {
 	ID     string `json:"id"`

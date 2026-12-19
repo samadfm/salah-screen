@@ -130,6 +130,10 @@ Open `/family/` for the parent page and `/track/` for the child tracker. On Andr
 
 Family information stays in the server's `data/families` folder. Children are represented by a first name or nickname, an avatar colour and a PIN hash. The tracker does not request location, load weather services, send email, use analytics or contact third party services. Keep the family code and child PINs private.
 
+On a home screen, a parent can turn on **Show children on the home screen** and create a screen link. The link contains a random secret key, shown once; copy it into the screen device's URL. The key is stored as a hash, and replacing the link or turning the setting off immediately invalidates the old one. The screen shows only first names, avatar colours and this week's prayer stars. Family details never appear in masjid mode. The parent can turn the feature off in Family settings.
+
+Prayer times are calculated on each phone. The server uses the phone's prayer end time when deciding whether an offline entry counts as on time, but still rejects a recorded time more than five minutes in the future or older than 36 hours. Parents can correct entries for any date from the family page.
+
 ## Automatic updates
 
 * **Raspberry Pi and Linux:** the installer adds a daily update check. New releases are downloaded, checked against their SHA256 checksum and installed, then the service restarts. To turn it off: `sudo systemctl disable --now salah-screen-update.timer`

@@ -7,11 +7,15 @@
   var sched = null, minuteKey = '', dayKey = '';
   var slides = [], slideIdx = 0, slideTimer = null;
   var weatherData = null, weatherAt = 0;
+  var familySummary = null, familyAt = 0;
   var covered = false;
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function safeImg(u) { return M.safeImg(u); }
+  var screenParams = new URLSearchParams(location.search), familyKey = screenParams.get('family') || '';
+  var familyCacheKey = 'salah-family-summary-' + (screenParams.get('site') || 'main');
+  try { familySummary = JSON.parse(localStorage.getItem(familyCacheKey) || 'null'); } catch (_) { familySummary = null; }
   function name(k) { return (cfg.display.names && cfg.display.names[k]) || k; }
 
   var METHOD_NAMES = {
@@ -38,6 +42,7 @@
     $('hint').hidden = source !== 'default';
     minuteKey = ''; dayKey = '';
     buildSlides(true);
+    loadFamilySummary();
   }
 
   // Live preview inside the admin console: settings arrive from the parent page, nothing is saved.
@@ -325,6 +330,7 @@
   function buildSlides(force) {
     var panel = $('panel'), p = M.zoneParts(new Date(), cfg.location.tz), d = cfg.display;
     var list = [];
+    if (cfg.site.mode !== 'masjid' && familyKey && familySummary && Array.isArray(familySummary.children) && familySummary.children.length) list.push({ type: 'family' });
     if (d.showWeather) list.push({ type: 'weather' });
     if (d.showSlides && Array.isArray(cfg.slides)) cfg.slides.forEach(function (s) { if (slideActive(s, p)) list.push(s); });
     var sig = JSON.stringify(list);
@@ -335,12 +341,22 @@
     panel.hidden = !list.length;
     slides = list.map(function (s) {
       var node = el('div', 'slide');
-      if (s.type === 'weather') { node.classList.add('weather'); renderWeather(node); }
+      if (s.type === 'family') { node.classList.add('family-stars'); renderFamilyStars(node); }
+      else if (s.type === 'weather') { node.classList.add('weather'); renderWeather(node); }
       else if (s.type === 'image') {
         node.classList.add('img');
         var src = safeImg(s.image);
         if (src) { var im = el('img'); im.src = src; im.alt = s.title || ''; node.appendChild(im); }
         if (s.title) node.appendChild(el('div', 's-src', s.title));
+      } else if (s.type === 'image-text') {
+        node.classList.add('image-text');
+        var imSrc = safeImg(s.image);
+        if (imSrc) { var imageNode = el('img', 'it-image'); imageNode.src = imSrc; imageNode.alt = s.title || ''; node.appendChild(imageNode); }
+        var content = el('div', 'it-content');
+        if (s.title) content.appendChild(el('div', 's-title', s.title));
+        var textBody = el('div', 's-body', s.body || ''); textBody.dir = 'auto'; content.appendChild(textBody);
+        if (s.source) content.appendChild(el('div', 's-src', s.source));
+        node.appendChild(content);
       } else {
         if (s.title) node.appendChild(el('div', 's-title', s.title));
         var body = el('div', 's-body', s.body || '');
@@ -360,9 +376,8 @@
   function stopSlides() { clearTimeout(slideTimer); slideTimer = null; }
   function scheduleNext() {
     if (slides.length < 2) return;
-    var cur = slides[slideIdx].def, raw = Number(cur.duration) || Number(cfg.display.slideSeconds) || 12;
-    var secs = Math.min(Math.max(raw, 5), 3600);
-    if (cur.type === 'weather') secs = Math.max(secs, 15);
+    var cur = slides[slideIdx].def, raw = Number(cur.duration) || Number(cfg.display.slideSeconds) || 30;
+    var secs = cur.type === 'family' ? (Number(cfg.display.familySeconds) || 300) : cur.type === 'weather' ? (Number(cfg.display.weatherSeconds) || 60) : Math.min(Math.max(raw, 5), 3600);
     slideTimer = setTimeout(function () {
       slides[slideIdx].node.classList.remove('on');
       slideIdx = (slideIdx + 1) % slides.length;
@@ -370,6 +385,41 @@
       startSlideText(slides[slideIdx].node);
       scheduleNext();
     }, secs * 1000);
+  }
+
+  function renderFamilyStars(node) {
+    node.appendChild(el('div', 's-title', 'This week'));
+    var week = el('div', 'family-week');
+    var days = el('div', 'family-days');
+    ['M','T','W','T','F','S','S'].forEach(function (d) { days.appendChild(el('span', '', d)); });
+    week.appendChild(days);
+    familySummary.children.forEach(function (child) {
+      var row = el('div', 'family-row');
+      var nameNode = el('b', 'family-name', child.name); nameNode.style.color = child.colour; row.appendChild(nameNode);
+      var circles = el('div', 'family-circles');
+      (child.stars || []).forEach(function (count, i) {
+        var day = el('span', 'family-day' + (child.extra && child.extra[i] ? ' extra' : ''));
+        day.setAttribute('aria-label', String(count) + ' stars');
+        for (var j = 0; j < 5; j++) day.appendChild(el('i', j < count ? 'filled' : ''));
+        if (child.extra && child.extra[i]) day.appendChild(el('small', '', '★'));
+        circles.appendChild(day);
+      });
+      row.appendChild(circles); row.appendChild(el('strong', 'family-total', String(child.total || 0) + ' ★')); week.appendChild(row);
+    });
+    node.appendChild(week);
+  }
+
+  function loadFamilySummary() {
+    if (!familyKey || cfg.site.mode === 'masjid') return;
+    if (!familyAt || Date.now() - familyAt > 5 * 60 * 1000) {
+      familyAt = Date.now();
+      var url = '/api/family/screen?site=' + encodeURIComponent(screenParams.get('site') || 'main') + '&key=' + encodeURIComponent(familyKey);
+      fetch(url, { cache: 'no-store', credentials: 'omit' }).then(function (r) { if (!r.ok) { if (r.status === 404) { familySummary = null; try { localStorage.removeItem(familyCacheKey); } catch (_) {} buildSlides(true); } throw Error('unavailable'); } return r.json(); }).then(function (summary) {
+        familySummary = summary;
+        try { localStorage.setItem(familyCacheKey, JSON.stringify(summary)); } catch (_) {}
+        buildSlides(true);
+      }).catch(function () {});
+    }
   }
 
   var WMAP = { 0: ['Sunny', 'clear'], 1: ['Mostly sunny', 'clear'], 2: ['Partly cloudy', 'pcloud'], 3: ['Cloudy', 'cloud'], 45: ['Fog', 'fog'], 48: ['Fog', 'fog'],
@@ -538,6 +588,7 @@
     loadWeather(true);
   });
   setInterval(function () { reloadConfig(); }, 60000);
+  setInterval(loadFamilySummary, 60000);
   if ('wakeLock' in navigator) {
     var wl = function () { navigator.wakeLock.request('screen').catch(function () { }); };
     wl(); document.addEventListener('visibilitychange', wl);

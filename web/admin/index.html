@@ -152,6 +152,8 @@
     <label class="chk"><input type="checkbox" data-path="display.showWeather"> Weather</label>
     <label class="chk"><input type="checkbox" data-path="display.showSlides"> Slides (messages, hadith, posters, donations)</label>
     <label>Seconds per slide <input type="number" min="5" max="120" data-path="display.slideSeconds"></label>
+    <label>Family panel seconds <input type="number" min="60" max="1800" data-path="display.familySeconds"></label>
+    <label>Weather seconds <input type="number" min="15" max="600" data-path="display.weatherSeconds"></label>
     <label>Scrolling message at the bottom (leave empty for none) <input data-path="display.ticker" maxlength="400"></label>
     <h3>Prayer names</h3>
     <p class="help">Write them in any language, for example فجر or Fajr.</p>
@@ -190,7 +192,7 @@
   <section class="card tab" data-tab="slides" hidden>
     <h2>Slides</h2>
     <p class="help">Slides rotate in the right hand panel. Use them for Quran verses and hadith with their reference, announcements, events, Zakat and donation details with a QR code image, or posters such as Hajj and Umrah packages. Each slide can run on chosen days and dates only.</p>
-    <div class="row-btns"><button class="btn" type="button" id="addText">Add text slide</button><button class="btn" type="button" id="addImage">Add image slide</button></div>
+    <div class="row-btns"><button class="btn" type="button" id="addText">Add text slide</button><button class="btn" type="button" id="addImage">Add image slide</button><button class="btn" type="button" id="addImageText">Add image with text</button></div>
     <div id="slideList"></div>
   </section>
 
@@ -255,6 +257,7 @@
     <label class="only-text">Text <textarea class="s-body" rows="4" maxlength="1200"></textarea></label>
     <label class="only-text">Reference or source <input class="s-source" maxlength="200" placeholder="For example Sahih al-Bukhari 1"></label>
     <div class="only-image"><img class="s-img" alt=""><input type="file" class="s-file" accept="image/png,image/jpeg,image/webp,image/gif"></div>
+    <div class="slide-preview" aria-label="Live slide preview"><div class="sp-img"></div><b class="sp-title"></b><div class="sp-body" dir="auto"></div><small class="sp-source"></small></div>
     <div class="days"></div>
     <div class="grid3">
       <label>From date <input type="date" class="s-from"></label>

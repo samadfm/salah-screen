@@ -25,7 +25,7 @@
       showStartEnd: true, showIqamah: false, showWeather: true, showSlides: false,
       theme: 'auto', accent: '#0b7a5a', clock24: false, showSeconds: true, orientation: 'auto',
       names: { fajr: 'Fajr', sunrise: 'Sunrise', dhuhr: 'Zuhr', asr: 'Asr', maghrib: 'Maghrib', isha: 'Isha', jumuah: "Jumu'ah" },
-      ticker: '', slideSeconds: 12
+      ticker: '', slideSeconds: 30, familySeconds: 300, weatherSeconds: 60
     },
     alerts: { silencePhone: true, silenceBeforeMin: 2, blackoutMin: 10, jumuahBlackoutMin: 40 },
     night: { enabled: true, start: '22:30', end: '03:30' },

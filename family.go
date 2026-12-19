@@ -31,6 +31,49 @@ var familyPinFailures = struct {
 	sync.Mutex
 	items map[string]familyPinFailure
 }{items: map[string]familyPinFailure{}}
+var familyScreenFailures = struct {
+	sync.Mutex
+	items map[string]familyPinFailure
+}{items: map[string]familyPinFailure{}}
+
+func familyScreenRateLimited(ip string) bool {
+	familyScreenFailures.Lock()
+	defer familyScreenFailures.Unlock()
+	f := familyScreenFailures.items[ip]
+	if f.until.IsZero() {
+		return false
+	}
+	if time.Now().After(f.until) {
+		delete(familyScreenFailures.items, ip)
+		return false
+	}
+	return true
+}
+func recordFamilyScreenFailure(ip string) {
+	familyScreenFailures.Lock()
+	defer familyScreenFailures.Unlock()
+	if len(familyScreenFailures.items) >= 4096 {
+		for address, failure := range familyScreenFailures.items {
+			if !failure.until.IsZero() && time.Now().After(failure.until) {
+				delete(familyScreenFailures.items, address)
+			}
+		}
+		if len(familyScreenFailures.items) >= 4096 {
+			familyScreenFailures.items = map[string]familyPinFailure{}
+		}
+	}
+	f := familyScreenFailures.items[ip]
+	f.count++
+	if f.count >= 5 {
+		f.until = time.Now().Add(15 * time.Minute)
+	}
+	familyScreenFailures.items[ip] = f
+}
+func clearFamilyScreenFailures(ip string) {
+	familyScreenFailures.Lock()
+	delete(familyScreenFailures.items, ip)
+	familyScreenFailures.Unlock()
+}
 
 type familyPinFailure struct {
 	count int
@@ -330,9 +373,10 @@ func (s *server) handleFamilyMe(w http.ResponseWriter, r *http.Request) {
 }
 func (s *server) handleFamilySettings(w http.ResponseWriter, r *http.Request) {
 	var q struct {
-		ShowScore bool           `json:"showScore"`
-		ShowHome  bool           `json:"showHome"`
-		Weights   *familyWeights `json:"weights"`
+		ShowScore    bool           `json:"showScore"`
+		ShowHome     bool           `json:"showHome"`
+		NewScreenKey bool           `json:"newScreenKey"`
+		Weights      *familyWeights `json:"weights"`
 	}
 	if !decodeFamily(r, w, &q) {
 		httpError(w, 400, "bad request")
@@ -350,7 +394,21 @@ func (s *server) handleFamilySettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.ShowScore = q.ShowScore
-	f.ShowHome = q.ShowHome
+	if f.ShowHome != q.ShowHome {
+		f.ShowHome = q.ShowHome
+		if !q.ShowHome {
+			f.ScreenKeyHash = ""
+		}
+		if q.ShowHome && f.ScreenKeyHash == "" {
+			q.NewScreenKey = true
+		}
+	}
+	var response = map[string]any{"ok": true}
+	if q.NewScreenKey && q.ShowHome {
+		key := randomHex(16)
+		f.ScreenKeyHash = hashSessionToken(key)
+		response["screenKey"] = key
+	}
 	if q.Weights != nil {
 		f.Weights = *q.Weights
 	}
@@ -358,7 +416,7 @@ func (s *server) handleFamilySettings(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 500, "could not save family settings")
 		return
 	}
-	writeJSON(w, map[string]bool{"ok": true})
+	writeJSON(w, response)
 }
 func (s *server) handleFamilyLogs(w http.ResponseWriter, r *http.Request) {
 	f, e := s.familyStore.Get(familyFrom(r).FamilyID)
@@ -876,5 +934,90 @@ func (s *server) handleTrackLog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"children": []any{}})
+	site, key := r.URL.Query().Get("site"), r.URL.Query().Get("key")
+	w.Header().Set("Cache-Control", "no-store")
+	notFound := func() {
+		if key != "" {
+			recordFamilyScreenFailure(clientIP(r))
+		}
+		http.NotFound(w, r)
+	}
+	ip := clientIP(r)
+	if familyScreenRateLimited(ip) {
+		notFound()
+		return
+	}
+	if site == "" {
+		site = mainSite
+	}
+	s.mu.RLock()
+	var raw []byte
+	if d := s.sites[site]; d != nil {
+		raw = append([]byte(nil), d.cfg...)
+	}
+	s.mu.RUnlock()
+	var cfg struct {
+		Site struct {
+			Mode string `json:"mode"`
+		} `json:"site"`
+	}
+	if json.Unmarshal(raw, &cfg) != nil || (cfg.Site.Mode != "" && cfg.Site.Mode != "home") || key == "" {
+		notFound()
+		return
+	}
+	families, err := s.familyStore.List()
+	if err != nil {
+		notFound()
+		return
+	}
+	var found *familyRecord
+	provided := hashSessionToken(key)
+	for i := range families {
+		match := subtle.ConstantTimeCompare([]byte(families[i].ScreenKeyHash), []byte(provided))
+		if match == 1 && families[i].ShowHome && families[i].SiteID == site {
+			found = &families[i]
+		}
+	}
+	if found == nil {
+		notFound()
+		return
+	}
+	clearFamilyScreenFailures(ip)
+	loc := s.familySiteLocation(site)
+	now := time.Now().In(loc)
+	wday := (int(now.Weekday()) + 6) % 7
+	monday := time.Date(now.Year(), now.Month(), now.Day()-wday, 0, 0, 0, 0, loc)
+	type screenChild struct {
+		Name   string `json:"name"`
+		Colour string `json:"colour"`
+		Stars  []int  `json:"stars"`
+		Extra  []bool `json:"extra"`
+		Total  int    `json:"total"`
+	}
+	children := make([]screenChild, 0, len(found.Children))
+	for _, child := range found.Children {
+		name := strings.TrimSpace(child.Name)
+		if fields := strings.Fields(name); len(fields) > 0 {
+			name = fields[0]
+		}
+		row := screenChild{Name: name, Colour: child.Colour, Stars: make([]int, 7), Extra: make([]bool, 7)}
+		for i := 0; i < 7; i++ {
+			date := monday.AddDate(0, 0, i).Format("2006-01-02")
+			for _, prayer := range []string{"fajr", "zuhr", "asr", "maghrib", "isha"} {
+				v := found.Logs[date][child.ID+"|"+prayer].Fard
+				if v == "on-time" || v == "qaza" {
+					row.Stars[i]++
+					row.Total++
+				}
+			}
+			for k, log := range found.Logs[date] {
+				if strings.HasPrefix(k, child.ID+"|") && (log.Sunnah || log.Nafl > 0) {
+					row.Extra[i] = true
+					break
+				}
+			}
+		}
+		children = append(children, row)
+	}
+	writeJSON(w, map[string]any{"children": children, "weekStart": monday.Format("2006-01-02")})
 }
