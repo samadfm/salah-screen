@@ -35,6 +35,24 @@
 
 <!-- settings -->
 <div id="appView" hidden>
+  <div class="mobile-section-nav">
+    <span id="currentSection">General</span>
+    <button type="button" id="sectionMenuBtn" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>
+  </div>
+  <div class="admin-layout">
+  <aside class="admin-sidebar">
+  <nav class="tabs" id="tabs" aria-label="Admin sections">
+    <button data-tab="general" class="on">General</button>
+    <button data-tab="location">Location</button>
+    <button data-tab="times">Prayer times</button>
+    <button data-tab="iqamah">Iqamah and Jumu'ah</button>
+    <button data-tab="display">Screen</button>
+    <button data-tab="slides">Slides</button>
+    <button data-tab="security">Backup and security</button>
+    <button data-tab="sites" id="sitesTabBtn" hidden>Sites and admins</button>
+  </nav>
+  </aside>
+  <main class="admin-main">
   <section class="card sitebar" id="siteBar" hidden>
     <label>Site <select id="siteSel"></select></label>
     <span id="sitePerm" class="help"></span>
@@ -45,17 +63,7 @@
     <div class="live-frame" id="liveWrap"><iframe id="liveFrame" title="Screen preview" src="../display/?preview=1" tabindex="-1"></iframe></div>
   </section>
   <button class="btn ghost preview-toggle" type="button" id="liveToggle" aria-expanded="false">Show preview</button>
-  <nav class="tabs" id="tabs">
-    <button data-tab="general" class="on">General</button>
-    <button data-tab="location">Location</button>
-    <button data-tab="times">Prayer times</button>
-    <button data-tab="iqamah">Iqamah and Jumu'ah</button>
-    <button data-tab="display">Screen</button>
-    <button data-tab="slides">Slides</button>
-    <button data-tab="security">Backup and security</button>
-    <button data-tab="sites" id="sitesTabBtn" hidden>Sites and admins</button>
-  </nav>
-
+  <div class="settings-column">
   <section class="card tab" data-tab="general">
     <h2>General</h2>
     <label>Name shown on the screen <input data-path="site.name" maxlength="80"></label>
@@ -74,7 +82,6 @@
       <label class="chk"><input type="checkbox" data-path="display.showSeconds"> Show seconds</label>
     </div>
   </section>
-
   <section class="card tab" data-tab="location" hidden>
     <h2>Location</h2>
     <label>Search for your city <input id="citySearch" placeholder="For example Auckland, Birmingham, Lahore"></label>
@@ -220,6 +227,9 @@
     </div>
   </section>
 
+  </div>
+  </main>
+  </div>
   <div class="savebar"><span id="saveMsg"></span><button class="btn" id="saveBtn" type="button">Save</button></div>
 </div>
 

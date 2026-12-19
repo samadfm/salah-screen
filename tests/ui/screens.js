@@ -13,7 +13,7 @@ const outDir = path.join(__dirname, 'out');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'salah-screen-ui-'));
 const port = Number(process.env.SALAH_UI_PORT || 18080);
 const baseURL = `http://127.0.0.1:${port}`;
-const widths = [360, 390, 768, 1024, 1366, 1920];
+const widths = [360, 390, 768, 1024, 1366, 1920, 2560];
 
 function waitForServer(proc) {
   return new Promise((resolve, reject) => {
@@ -45,7 +45,71 @@ async function main() {
   try {
     await waitForServer(server);
     browser = await chromium.launch({ headless: true });
-    for (const pageName of ['admin', 'display']) {
+    const admin = await browser.newPage({ viewport: { width: 360, height: 760 }, deviceScaleFactor: 1 });
+    const adminFailures = [];
+    await admin.addInitScript(() => {
+      window.__cspViolations = [];
+      document.addEventListener('securitypolicyviolation', event => {
+        window.__cspViolations.push(`${event.violatedDirective}: ${event.blockedURI}`);
+      });
+    });
+    admin.on('console', message => { if (message.type() === 'error') adminFailures.push(message.text()); });
+    admin.on('pageerror', error => adminFailures.push(error.message));
+    admin.on('requestfailed', request => {
+      if (request.failure()?.errorText?.includes('CSP')) adminFailures.push(request.url() + ': ' + request.failure().errorText);
+    });
+    await admin.goto(`${baseURL}/admin/`, { waitUntil: 'networkidle' });
+    const setupCode = fs.readFileSync(path.join(dataDir, 'setup-code.txt'), 'utf8').trim();
+    const password = 'SalahScreenTest2026!';
+    await admin.locator('#setupCode').fill(setupCode);
+    await admin.locator('#pw').fill(password);
+    await admin.locator('#pw2').fill(password);
+    await admin.locator('#authBtn').click();
+    await admin.locator('#siteBar').waitFor({ state: 'visible', timeout: 30000 });
+    await admin.locator('#logoutBtn').click();
+    await admin.locator('#authTitle').waitFor({ state: 'visible' });
+    await admin.locator('#pw').fill(password);
+    await admin.locator('#authBtn').click();
+    await admin.locator('#siteBar').waitFor({ state: 'visible', timeout: 30000 });
+    const sections = ['general', 'location', 'times', 'iqamah', 'display', 'slides', 'security', 'sites'];
+    for (const width of widths) {
+      const height = Math.max(700, Math.round(width * 0.72));
+      await admin.setViewportSize({ width, height });
+      if (width < 900) {
+        await admin.locator('#sectionMenuBtn').click();
+        await admin.keyboard.press('Escape');
+        if (await admin.locator('#sectionMenuBtn').getAttribute('aria-expanded') !== 'false') throw new Error(`Escape did not close menu at ${width}px`);
+        await admin.locator('#sectionMenuBtn').click();
+        await admin.locator('#siteBar').click();
+        if (await admin.locator('#sectionMenuBtn').getAttribute('aria-expanded') !== 'false') throw new Error(`Outside click did not close menu at ${width}px`);
+      }
+      for (const section of sections) {
+        if (width < 900) {
+          await admin.locator('#sectionMenuBtn').click();
+          if (await admin.locator('#sectionMenuBtn').getAttribute('aria-expanded') !== 'true') throw new Error(`Menu did not open at ${width}px`);
+        }
+        await admin.locator(`#tabs [data-tab="${section}"]`).click();
+        await admin.waitForTimeout(100);
+        const label = await admin.locator('#currentSection').textContent();
+        const selected = await admin.locator(`#tabs [data-tab="${section}"]`).textContent();
+        if (label !== selected) adminFailures.push(`Section label mismatch at ${width}px: ${label} != ${selected}`);
+        if (width < 900 && await admin.locator('#sectionMenuBtn').getAttribute('aria-expanded') !== 'false') adminFailures.push(`Menu remained open at ${width}px`);
+        const dimensions = await admin.evaluate(() => ({
+          windowWidth: window.innerWidth,
+          documentWidth: document.documentElement.scrollWidth,
+          bodyWidth: document.body.scrollWidth,
+          cspViolations: window.__cspViolations
+        }));
+        if (dimensions.documentWidth > dimensions.windowWidth || dimensions.bodyWidth > dimensions.windowWidth) {
+          adminFailures.push(`Horizontal overflow: ${JSON.stringify(dimensions)}`);
+        }
+        if (dimensions.cspViolations.length) adminFailures.push(`CSP violations: ${dimensions.cspViolations.join(', ')}`);
+        await admin.screenshot({ path: path.join(outDir, `admin-${section}-${width}.png`), fullPage: true });
+      }
+      if (adminFailures.length) throw new Error(`admin ${width}px:\n${adminFailures.join('\n')}`);
+    }
+    await admin.close();
+    for (const pageName of ['display']) {
       for (const width of widths) {
         for (const orientation of ['portrait', 'landscape']) {
           const height = orientation === 'portrait' ? Math.max(640, Math.round(width * 1.65)) : Math.max(320, Math.round(width * 0.5625));
@@ -57,19 +121,13 @@ async function main() {
               window.__cspViolations.push(`${event.violatedDirective}: ${event.blockedURI}`);
             });
           });
-          page.on('console', message => {
-            if (message.type() === 'error' && /content security policy|refused to apply inline style|violat/i.test(message.text())) failures.push(message.text());
-          });
+          page.on('console', message => { if (message.type() === 'error') failures.push(message.text()); });
           page.on('pageerror', error => failures.push(error.message));
           page.on('requestfailed', request => {
             if (request.failure()?.errorText?.includes('CSP')) failures.push(request.url() + ': ' + request.failure().errorText);
           });
           await page.goto(`${baseURL}/${pageName}/`, { waitUntil: 'networkidle' });
           await page.waitForTimeout(400);
-          if (pageName === 'admin' && width < 600 && await page.locator('#liveToggle').isVisible()) {
-            await page.locator('#liveToggle').click();
-            await page.waitForTimeout(150);
-          }
           const dimensions = await page.evaluate(() => ({
             windowWidth: window.innerWidth,
             documentWidth: document.documentElement.scrollWidth,
