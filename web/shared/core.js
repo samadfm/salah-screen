@@ -53,10 +53,11 @@
     return out;
   }
   function withDefaults(cfg) {
-    var out = merge(DEFAULTS, cfg || {});
+    // Work on a fresh copy so later edits to the result can never change the defaults themselves.
+    var out = merge(JSON.parse(JSON.stringify(DEFAULTS)), cfg || {});
     if (!Array.isArray(out.slides)) out.slides = [];
     out.slides = out.slides.filter(isObj);
-    if (!isObj(out.iqamah)) out.iqamah = merge(DEFAULTS.iqamah, {});
+    if (!isObj(out.iqamah)) out.iqamah = JSON.parse(JSON.stringify(DEFAULTS.iqamah));
     if (!Array.isArray(out.iqamah.jumuah)) out.iqamah.jumuah = DEFAULTS.iqamah.jumuah.slice();
     return out;
   }

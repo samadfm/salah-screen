@@ -179,7 +179,9 @@
   }
 
   function fields() { return document.querySelectorAll('#appView [data-path]'); }
+  var loaded = false;
   function fill() {
+    loaded = true;
     if (!cfg.location.tz) { try { cfg.location.tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { } }
     Array.prototype.forEach.call(fields(), function (f) {
       var v = getPath(cfg, f.dataset.path);
@@ -205,7 +207,7 @@
   var liveT;
   function sendLive() {
     var f = $('liveFrame');
-    if (!f || !f.contentWindow || $('liveWrap').hidden) return;
+    if (!f || !f.contentWindow || !loaded) return; // never read empty fields before the settings are loaded
     try { read(); } catch (e) { return; }
     f.contentWindow.postMessage({ type: 'salah-preview', cfg: JSON.parse(JSON.stringify(cfg)) }, location.origin);
   }

@@ -2,3 +2,4 @@ data/
 /salah-screen
 *.exe
 dist/
+tests/ui/out/

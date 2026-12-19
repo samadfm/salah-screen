@@ -2,7 +2,7 @@
 // Run with Node.js and Playwright installed: node tests/ui/screens.js
 'use strict';
 
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -35,7 +35,10 @@ function waitForServer(proc) {
 
 async function main() {
   fs.mkdirSync(outDir, { recursive: true });
-  const server = spawn('go', ['run', '.', '-listen', `127.0.0.1:${port}`, '-data', dataDir], {
+  // Build first and run the binary directly, so stopping it really stops the server.
+  const bin = path.join(dataDir, process.platform === 'win32' ? 'salah-screen-ui.exe' : 'salah-screen-ui');
+  execFileSync('go', ['build', '-o', bin, '.'], { cwd: root, stdio: 'inherit' });
+  const server = spawn(bin, ['-listen', `127.0.0.1:${port}`, '-data', dataDir], {
     cwd: root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
   });
   let browser;
