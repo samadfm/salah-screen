@@ -11,7 +11,7 @@ const { chromium } = require('playwright');
 const root = path.resolve(__dirname, '../..');
 const outDir = path.join(__dirname, 'out');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'salah-screen-ui-'));
-const port = Number(process.env.SALAH_UI_PORT || 18080);
+const port = Number(process.env.SALAH_UI_PORT || (20000 + Math.floor(Math.random() * 30000)));
 const baseURL = `http://127.0.0.1:${port}`;
 const widths = [320, 360, 390, 768, 1024, 1366, 1920, 2560];
 
@@ -22,11 +22,11 @@ function waitForServer(proc) {
     proc.stdout.on('data', chunk => { output += chunk.toString(); });
     proc.stderr.on('data', chunk => { output += chunk.toString(); });
     const poll = async () => {
+      if (proc.exitCode !== null) { clearTimeout(timer); reject(new Error(`Server exited: ${output}`)); return; }
       try {
         const response = await fetch(`${baseURL}/display/`);
         if (response.ok) { clearTimeout(timer); resolve(); return; }
       } catch (_) { /* server is still starting */ }
-      if (proc.exitCode !== null) { clearTimeout(timer); reject(new Error(`Server exited: ${output}`)); return; }
       setTimeout(poll, 200);
     };
     poll();
@@ -124,17 +124,20 @@ async function main() {
     familyPage.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 400 && ![401, 304].includes(response.status())) familyFailures.push(response.url() + ': HTTP ' + response.status()); });
     familyPage.on('pageerror', error => familyFailures.push(error.message));
     await familyPage.goto(`${baseURL}/family/`, { waitUntil: 'networkidle' });
-    await familyPage.locator('#signupUnavailable').waitFor({ state: 'visible' });
+    await familyPage.locator('#auth').waitFor({ state: 'visible' });
     await familyPage.locator('#email').fill('family-ui@example.org');
     await familyPage.locator('#password').fill(familyPassword);
     await familyPage.locator('#authButton').click();
+    await familyPage.locator('.family-sidebar button').first().waitFor({ state: 'visible', timeout: 30000 });
+    await familyPage.locator('.family-sidebar button', { hasText: 'Children' }).click();
     await familyPage.locator('.code').waitFor({ state: 'visible', timeout: 30000 });
     for (const [name, pin] of [['Ari', '123456'], ['Mina', '654321']]) {
-      await familyPage.locator('form input[name="name"]').fill(name);
-      await familyPage.locator('form select[name="colour"]').selectOption('blue');
-      await familyPage.locator('form input[name="pin"]').fill(pin);
-      await familyPage.locator('form button').click();
-      await familyPage.waitForTimeout(150);
+      const addForm = familyPage.locator('#children form');
+      await addForm.locator('input[type="text"]').fill(name);
+      await addForm.locator('select').selectOption('blue');
+      await addForm.locator('input[type="password"]').fill(pin);
+      await addForm.locator('button', { hasText: 'Add child' }).click();
+      await familyPage.waitForFunction(expected => document.querySelectorAll('#children article.child').length >= expected, name === 'Ari' ? 1 : 2);
     }
     const familySettings = await familyPage.evaluate(async () => {
       const response = await fetch('/api/family/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Salah-Screen': '1' }, body: JSON.stringify({ showHome: true, showScore: true, newScreenKey: true }) });
@@ -176,7 +179,14 @@ async function main() {
         const dimensions = await page.evaluate(() => ({ windowWidth: innerWidth, documentWidth: document.documentElement.scrollWidth, bodyWidth: document.body.scrollWidth, cspViolations: window.__cspViolations }));
         if (dimensions.documentWidth > width || dimensions.bodyWidth > width) failures.push(`Horizontal overflow at ${width}px: ${JSON.stringify(dimensions)}`);
         if (dimensions.cspViolations.length) failures.push(`CSP violations: ${dimensions.cspViolations.join(', ')}`);
-        await page.screenshot({ path: path.join(outDir, `${filename}-${width}.png`), fullPage: true });
+        if (filename === 'parent') {
+          for (const section of ['today', 'children', 'history', 'settings', 'account']) {
+            await familyPage.locator(`.family-sidebar button`).filter({ hasText: new RegExp('^' + section.replace(/^./, c => c.toUpperCase())) }).click();
+            await familyPage.screenshot({ path: path.join(outDir, `parent-${section}-${width}.png`), fullPage: true });
+          }
+        } else {
+          await page.screenshot({ path: path.join(outDir, `${filename}-${width}.png`), fullPage: true });
+        }
       }
     }
     for (const [label, failures] of [['family dashboard', familyFailures], ['child view', childFailures], ['family display', displayFailures]]) if (failures.length) throw new Error(`${label}:\n${failures.join('\n')}`);
