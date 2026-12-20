@@ -160,9 +160,10 @@ async function main() {
     await childPage.locator('#pin').fill('123456');
     await childPage.locator('#login button').click();
     await childPage.locator('#today').waitFor({ state: 'visible', timeout: 30000 });
-    const qazaButtons = childPage.locator('article.prayer button', { hasText: 'Make up (Qaza)' });
-    await qazaButtons.nth(0).click();
-    await qazaButtons.nth(1).click();
+    const qazaButtons = childPage.locator('article.prayer button:not(:disabled)', { hasText: 'Make up (Qaza)' });
+    const startedPrayerCount = await qazaButtons.count();
+    if (startedPrayerCount === 0) throw new Error('No started prayers were available to log');
+    for (let index = 0; index < startedPrayerCount; index++) await qazaButtons.nth(index).click();
     await childPage.waitForTimeout(300);
     const screenURL = `${baseURL}/display/?site=main&family=${encodeURIComponent(familySettings.screenKey)}`;
     const familyDisplay = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
@@ -231,7 +232,11 @@ async function main() {
     process.stdout.write(`Screenshots saved to ${outDir}\n`);
   } finally {
     if (browser) await browser.close();
-    server.kill();
+    if (server.exitCode === null) {
+      const stopped = new Promise(resolve => server.once('exit', resolve));
+      server.kill();
+      await stopped;
+    }
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 }
