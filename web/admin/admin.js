@@ -75,6 +75,7 @@
       sel.value = site;
       $('siteBar').hidden = false;
       $('sitesTabBtn').hidden = !me.main;
+      $('familiesTabBtn').hidden = !me.main;
       if (!sites.length) { msg('No site has been shared with you yet. Ask the main admin.', true); return; }
       loadSite();
     }).catch(function (e) { msg(e.message, true); showAuth('login'); });
@@ -144,6 +145,25 @@
       var ns = $('newUserSites'); ns.textContent = '';
       sites.forEach(function (x) { var l = el('label', x.name + ' '); var sel = permSelect(''); sel.dataset.site = x.id; l.appendChild(sel); ns.appendChild(l); });
     }).catch(function (e) { msg(e.message, true); });
+    api('GET', 'families').then(function (r) {
+      var list = $('familyList'); list.textContent = '';
+      (r.families || []).forEach(function (f) {
+        var row = el('div', null, 'adm-row');
+        row.appendChild(el('b', f.email));
+        row.appendChild(el('p', (f.childCount || 0) + ' children · last activity ' + (f.lastActivity ? new Date(f.lastActivity).toLocaleString() : 'not recorded')));
+        var actions = el('div', null, 'row-btns');
+        actions.appendChild(btn('Reset parent password', function () {
+          if (!confirm('Reset the password for ' + f.email + '? This signs out all family devices.')) return;
+          api('POST', 'families/' + encodeURIComponent(f.id) + '/reset-password', {}).then(function (v) { alert('One time temporary password for ' + f.email + ': ' + v.temporaryPassword); }).catch(function (e) { msg(e.message, true); });
+        }));
+        actions.appendChild(btn('Delete family', function () {
+          if (!confirm('Permanently delete ' + f.email + ', all child profiles and prayer history?')) return;
+          api('DELETE', 'family/' + encodeURIComponent(f.id)).then(renderAdmin).catch(function (e) { msg(e.message, true); });
+        }, true));
+        row.appendChild(actions); list.appendChild(row);
+      });
+      if (!(r.families || []).length) list.appendChild(el('p', 'No families have been created.', 'help'));
+    }).catch(function (e) { msg(e.message, true); });
   }
   $('addSiteBtn').onclick = function () {
     var n = $('newSiteName').value.trim(); if (!n) return;
@@ -166,7 +186,7 @@
     window.scrollTo(0, 0);
     if (window.innerWidth < 900) { var heading = document.querySelector('section.tab[data-tab="' + t + '"] h1, section.tab[data-tab="' + t + '"] h2'); if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); } }
     if (t === 'times') { read(); preview(); }
-    if (t === 'sites') renderAdmin();
+    if (t === 'sites' || t === 'families') renderAdmin();
   });
   $('sectionMenuBtn').onclick = function () {
     var open = $('tabs').classList.toggle('menu-open');

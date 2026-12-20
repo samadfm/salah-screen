@@ -12,67 +12,67 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-var familyEmailRE = regexp.MustCompile(`^[a-z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
-var familyNameRE = regexp.MustCompile(`^[^<>\x00-\x1f]{1,40}$`)
-var childPINRE = regexp.MustCompile(`^\d{6}$`)
-var childColors = map[string]bool{"blue": true, "green": true, "pink": true, "purple": true, "orange": true, "teal": true, "yellow": true, "red": true}
+func validChildColour(value string) bool {
+	switch value {
+	case "blue", "green", "pink", "purple", "orange", "teal", "yellow", "red":
+		return true
+	}
+	return false
+}
 
 const globalFamilyLoginKey = "__family_login_global__"
 
-var familyCreateMu sync.Mutex
-var familyPinFailures = struct {
+type familyFailureStore struct {
 	sync.Mutex
 	items map[string]familyPinFailure
-}{items: map[string]familyPinFailure{}}
-var familyScreenFailures = struct {
-	sync.Mutex
-	items map[string]familyPinFailure
-}{items: map[string]familyPinFailure{}}
+}
 
-func familyScreenRateLimited(ip string) bool {
-	familyScreenFailures.Lock()
-	defer familyScreenFailures.Unlock()
-	f := familyScreenFailures.items[ip]
+func (s *server) familyScreenRateLimited(ip string) bool {
+	s.familyScreenFailures.Lock()
+	defer s.familyScreenFailures.Unlock()
+	f := s.familyScreenFailures.items[ip]
 	if f.until.IsZero() {
 		return false
 	}
 	if time.Now().After(f.until) {
-		delete(familyScreenFailures.items, ip)
+		delete(s.familyScreenFailures.items, ip)
 		return false
 	}
 	return true
 }
-func recordFamilyScreenFailure(ip string) {
-	familyScreenFailures.Lock()
-	defer familyScreenFailures.Unlock()
-	if len(familyScreenFailures.items) >= 4096 {
-		for address, failure := range familyScreenFailures.items {
+func (s *server) recordFamilyScreenFailure(ip string) {
+	s.familyScreenFailures.Lock()
+	defer s.familyScreenFailures.Unlock()
+	if s.familyScreenFailures.items == nil {
+		s.familyScreenFailures.items = map[string]familyPinFailure{}
+	}
+	if len(s.familyScreenFailures.items) >= 4096 {
+		for address, failure := range s.familyScreenFailures.items {
 			if !failure.until.IsZero() && time.Now().After(failure.until) {
-				delete(familyScreenFailures.items, address)
+				delete(s.familyScreenFailures.items, address)
 			}
 		}
-		if len(familyScreenFailures.items) >= 4096 {
-			familyScreenFailures.items = map[string]familyPinFailure{}
+		if len(s.familyScreenFailures.items) >= 4096 {
+			s.familyScreenFailures.items = map[string]familyPinFailure{}
 		}
 	}
-	f := familyScreenFailures.items[ip]
+	f := s.familyScreenFailures.items[ip]
 	f.count++
 	if f.count >= 5 {
 		f.until = time.Now().Add(15 * time.Minute)
 	}
-	familyScreenFailures.items[ip] = f
+	s.familyScreenFailures.items[ip] = f
 }
-func clearFamilyScreenFailures(ip string) {
-	familyScreenFailures.Lock()
-	delete(familyScreenFailures.items, ip)
-	familyScreenFailures.Unlock()
+func (s *server) clearFamilyScreenFailures(ip string) {
+	s.familyScreenFailures.Lock()
+	delete(s.familyScreenFailures.items, ip)
+	s.familyScreenFailures.Unlock()
 }
 
 type familyPinFailure struct {
@@ -98,7 +98,7 @@ func (s *server) familySiteLocation(site string) *time.Location {
 			return loc
 		}
 	}
-	return time.Local
+	return time.UTC
 }
 func (s *server) registerFamilyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/family/signup", func(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +120,14 @@ func (s *server) registerFamilyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/family/children/{id}/pin", s.requireParent(s.handleFamilyResetPIN))
 	mux.HandleFunc("POST /api/family/children/{id}/signout", s.requireParent(s.handleFamilySignoutChildren))
 	mux.HandleFunc("GET /api/family/export", s.requireParent(s.handleFamilyExport))
+	mux.HandleFunc("PUT /api/family/children/{id}", s.requireParent(s.handleFamilyEditChild))
+	mux.HandleFunc("POST /api/family/code", s.requireParent(s.handleFamilyRotateCode))
+	mux.HandleFunc("PUT /api/family/account/password", s.requireParent(s.handleFamilyChangePassword))
+	mux.HandleFunc("PUT /api/family/account/email", s.requireParent(s.handleFamilyChangeEmail))
+	mux.HandleFunc("POST /api/family/account/signout", s.requireParent(s.handleFamilySignoutAll))
+	mux.HandleFunc("DELETE /api/family/account", s.requireParent(s.handleFamilyDeleteSelf))
+	mux.HandleFunc("GET /api/families", s.requireMain(s.handleAdminFamilies))
+	mux.HandleFunc("POST /api/families/{id}/reset-password", s.requireMain(s.handleAdminFamilyResetPassword))
 	mux.HandleFunc("POST /api/track/login", s.handleChildLogin)
 	mux.HandleFunc("POST /api/track/logout", s.requireChild(s.handleChildLogout))
 	mux.HandleFunc("GET /api/track/me", s.requireChild(s.handleChildMe))
@@ -133,13 +141,13 @@ func (s *server) requestFamilySession(w http.ResponseWriter, r *http.Request, co
 	if e != nil {
 		return familySession{}, false
 	}
-	x, ok := s.familyStore.Session(hashSessionToken(c.Value))
+	x, ok := s.familySessions.Session(hashSessionToken(c.Value))
 	if !ok || ((x.ChildID != "") != child) {
 		return familySession{}, false
 	}
 	if child {
 		x.Expires = time.Now().Add(30 * 24 * time.Hour)
-		if s.familyStore.SaveSession(x) == nil {
+		if s.familySessions.SaveSession(x) == nil {
 			http.SetCookie(w, &http.Cookie{Name: cookie, Value: c.Value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.isSecureRequest(r), MaxAge: int((30 * 24 * time.Hour).Seconds())})
 		}
 	}
@@ -154,6 +162,10 @@ func (s *server) requireParent(h http.HandlerFunc) http.HandlerFunc {
 		}
 		if r.Method != "GET" && !sameOrigin(r) {
 			httpError(w, 403, "request blocked")
+			return
+		}
+		if f, err := s.familyStore.Get(x.FamilyID); err == nil && f.MustChangePassword && !(r.Method == "GET" && r.URL.Path == "/api/family/me") && r.URL.Path != "/api/family/account/password" && r.URL.Path != "/api/family/logout" {
+			httpError(w, 403, "change your temporary password before continuing")
 			return
 		}
 		ctx := r.WithContext(withFamilySession(r, x))
@@ -181,12 +193,12 @@ type familyContextKey struct{}
 func withFamilySession(r *http.Request, x familySession) context.Context {
 	return context.WithValue(r.Context(), familyContextKey{}, x)
 }
-func passwordHash(password string, salt []byte, iter int) []byte {
+func (s *server) familyPasswordHash(password string, salt []byte, iter int) []byte {
 	if iter < 1 {
 		iter = pbkdfIter
 	}
-	hashSlots <- struct{}{}
-	defer func() { <-hashSlots }()
+	s.hashSlots <- struct{}{}
+	defer func() { <-s.hashSlots }()
 	h, _ := pbkdf2.Key(sha256.New, password, salt, iter, 32)
 	return h
 }
@@ -231,7 +243,7 @@ func (s *server) handleFamilySignupAccount(w http.ResponseWriter, r *http.Reques
 		httpError(w, 403, "family sign up is disabled")
 		return
 	}
-	if !q.Guardian || !familyEmailRE.MatchString(q.Email) || len(q.Password) < 10 || len(q.Password) > 1024 {
+	if !q.Guardian || !s.familyEmailRE.MatchString(q.Email) || len(q.Password) < 10 || len(q.Password) > 1024 {
 		httpError(w, 400, "check the email, password and parent confirmation")
 		return
 	}
@@ -254,8 +266,8 @@ func (s *server) handleFamilySignupAccount(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, map[string]any{"ok": true, "code": f.Code})
 }
 func (s *server) newFamily(email, password, site string) (familyRecord, error) {
-	familyCreateMu.Lock()
-	defer familyCreateMu.Unlock()
+	s.familyCreateMu.Lock()
+	defer s.familyCreateMu.Unlock()
 	if _, err := s.familyByEmail(email); err == nil {
 		return familyRecord{}, errors.New("family email already exists")
 	} else if !errors.Is(err, errFamilyNotFound) && !errors.Is(err, os.ErrNotExist) {
@@ -263,7 +275,7 @@ func (s *server) newFamily(email, password, site string) (familyRecord, error) {
 	}
 	id, code := randomFamilyID(16), randomFamilyID(8)
 	salt := randomHex(16)
-	f := familyRecord{ID: id, SiteID: site, Code: code, Email: email, Salt: salt, Hash: hex.EncodeToString(passwordHash(password, []byte(salt), pbkdfIter)), Iter: pbkdfIter, Weights: defaultFamilyWeights(), Children: []familyChild{}, Logs: map[string]map[string]familyLog{}}
+	f := familyRecord{ID: id, SiteID: site, Code: code, Email: email, Salt: salt, Hash: hex.EncodeToString(s.familyPasswordHash(password, []byte(salt), pbkdfIter)), Iter: pbkdfIter, Weights: defaultFamilyWeights(), Children: []familyChild{}, Logs: map[string]map[string]familyLog{}}
 	return f, s.familyStore.Create(f)
 }
 func (s *server) handleFamilyAdminCreate(w http.ResponseWriter, r *http.Request) {
@@ -276,7 +288,7 @@ func (s *server) handleFamilyAdminCreate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	q.Email = strings.ToLower(strings.TrimSpace(q.Email))
-	if !familyEmailRE.MatchString(q.Email) || len(q.Password) < 10 || len(q.Password) > 1024 {
+	if !s.familyEmailRE.MatchString(q.Email) || len(q.Password) < 10 || len(q.Password) > 1024 {
 		httpError(w, 400, "check the email and password")
 		return
 	}
@@ -309,7 +321,7 @@ func (s *server) handleFamilyLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, e := s.familyByEmail(q.Email)
-	if e != nil || f.SiteID != q.Site || subtle.ConstantTimeCompare(passwordHash(q.Password, decodeHex(f.Salt), f.Iter), decodeHex(f.Hash)) != 1 {
+	if e != nil || f.SiteID != q.Site || subtle.ConstantTimeCompare(s.familyPasswordHash(q.Password, decodeHex(f.Salt), f.Iter), decodeHex(f.Hash)) != 1 {
 		s.recordFail(clientIP(r))
 		httpError(w, 401, "email or password is incorrect")
 		return
@@ -319,7 +331,9 @@ func (s *server) handleFamilyLogin(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 429, "family session limit reached")
 		return
 	}
-	writeJSON(w, map[string]bool{"ok": true})
+	f.LastActivity = time.Now().UTC()
+	_ = s.familyStore.Save(f)
+	writeJSON(w, map[string]any{"ok": true, "mustChangePassword": f.MustChangePassword})
 }
 func (s *server) familyByEmail(email string) (familyRecord, error) {
 	return s.familyStore.FindByEmail(email)
@@ -332,7 +346,7 @@ func (s *server) setFamilyCookie(w http.ResponseWriter, r *http.Request, f famil
 	}
 	token := hex.EncodeToString(b[:])
 	sess := familySession{TokenHash: hashSessionToken(token), FamilyID: f.ID, ChildID: child, Expires: time.Now().Add(30 * 24 * time.Hour)}
-	if e := s.familyStore.SaveSession(sess); e != nil {
+	if e := s.familySessions.SaveSession(sess); e != nil {
 		return e
 	}
 	name := "salah_parent"
@@ -344,7 +358,7 @@ func (s *server) setFamilyCookie(w http.ResponseWriter, r *http.Request, f famil
 }
 func (s *server) handleFamilyLogout(w http.ResponseWriter, r *http.Request) {
 	if c, e := r.Cookie("salah_parent"); e == nil {
-		_ = s.familyStore.DeleteSession(hashSessionToken(c.Value))
+		_ = s.familySessions.DeleteSession(hashSessionToken(c.Value))
 	}
 	s.clearFamilyCookie(w, "salah_parent")
 	writeJSON(w, map[string]bool{"ok": true})
@@ -361,7 +375,7 @@ func publicFamily(f familyRecord) any {
 	for _, c := range f.Children {
 		children = append(children, map[string]string{"id": c.ID, "name": c.Name, "colour": c.Colour})
 	}
-	return map[string]any{"code": f.Code, "showScore": f.ShowScore, "showHome": f.ShowHome, "weights": weights, "children": children}
+	return map[string]any{"code": f.Code, "email": f.Email, "showScore": f.ShowScore, "showHome": f.ShowHome, "weights": weights, "children": children, "mustChangePassword": f.MustChangePassword}
 }
 func (s *server) handleFamilyMe(w http.ResponseWriter, r *http.Request) {
 	f, e := s.familyStore.Get(familyFrom(r).FamilyID)
@@ -369,7 +383,9 @@ func (s *server) handleFamilyMe(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 404, "family not found")
 		return
 	}
-	writeJSON(w, publicFamily(f))
+	v := publicFamily(f).(map[string]any)
+	v["timezone"] = s.familySiteLocation(f.SiteID).String()
+	writeJSON(w, v)
 }
 func (s *server) handleFamilySettings(w http.ResponseWriter, r *http.Request) {
 	var q struct {
@@ -478,6 +494,7 @@ func (s *server) handleFamilyLog(w http.ResponseWriter, r *http.Request) {
 		at = parsed
 	}
 	saveFamilyLog(&f, q.ChildID, q.Date, q.Prayer, q.Value, q.MutationID, at, q.PrayerStart, q.PrayerEnd)
+	f.LastActivity = time.Now().UTC()
 	if s.familyStore.Save(f) != nil {
 		httpError(w, 500, "could not save log")
 		return
@@ -564,7 +581,7 @@ func familyHasChild(f familyRecord, id string) bool {
 }
 func (s *server) handleFamilyChild(w http.ResponseWriter, r *http.Request) {
 	var q struct{ Name, Colour, PIN string }
-	if !decodeFamily(r, w, &q) || !familyNameRE.MatchString(strings.TrimSpace(q.Name)) || !childColors[q.Colour] || !childPINRE.MatchString(q.PIN) {
+	if !decodeFamily(r, w, &q) || !s.familyNameRE.MatchString(strings.TrimSpace(q.Name)) || !validChildColour(q.Colour) || !s.childPINRE.MatchString(q.PIN) {
 		httpError(w, 400, "check the child name, colour and six digit PIN")
 		return
 	}
@@ -578,7 +595,7 @@ func (s *server) handleFamilyChild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	salt := randomHex(16)
-	f.Children = append(f.Children, familyChild{ID: randomFamilyID(12), Name: strings.TrimSpace(q.Name), Colour: q.Colour, Salt: salt, Hash: hex.EncodeToString(passwordHash(q.PIN, []byte(salt), pbkdfIter)), Iter: pbkdfIter})
+	f.Children = append(f.Children, familyChild{ID: randomFamilyID(12), Name: strings.TrimSpace(q.Name), Colour: q.Colour, Salt: salt, Hash: hex.EncodeToString(s.familyPasswordHash(q.PIN, []byte(salt), pbkdfIter)), Iter: pbkdfIter})
 	if s.familyStore.Save(f) != nil {
 		httpError(w, 500, "could not save child")
 		return
@@ -614,7 +631,7 @@ func (s *server) handleFamilyRemoveChild(w http.ResponseWriter, r *http.Request)
 		}
 		f.Logs[d] = logs
 	}
-	_ = s.familyStore.DeleteSessions(f.ID, id)
+	_ = s.familySessions.DeleteSessions(f.ID, id)
 	if s.familyStore.Save(f) != nil {
 		httpError(w, 500, "could not save family")
 		return
@@ -623,7 +640,7 @@ func (s *server) handleFamilyRemoveChild(w http.ResponseWriter, r *http.Request)
 }
 func (s *server) handleFamilyResetPIN(w http.ResponseWriter, r *http.Request) {
 	var q struct{ PIN string }
-	if !decodeFamily(r, w, &q) || !childPINRE.MatchString(q.PIN) {
+	if !decodeFamily(r, w, &q) || !s.childPINRE.MatchString(q.PIN) {
 		httpError(w, 400, "PIN must contain six digits")
 		return
 	}
@@ -635,8 +652,8 @@ func (s *server) handleFamilyResetPIN(w http.ResponseWriter, r *http.Request) {
 	for i := range f.Children {
 		if f.Children[i].ID == r.PathValue("id") {
 			f.Children[i].Salt = randomHex(16)
-			f.Children[i].Hash = hex.EncodeToString(passwordHash(q.PIN, []byte(f.Children[i].Salt), pbkdfIter))
-			_ = s.familyStore.DeleteSessions(f.ID, f.Children[i].ID)
+			f.Children[i].Hash = hex.EncodeToString(s.familyPasswordHash(q.PIN, []byte(f.Children[i].Salt), pbkdfIter))
+			_ = s.familySessions.DeleteSessions(f.ID, f.Children[i].ID)
 			if s.familyStore.Save(f) != nil {
 				httpError(w, 500, "could not save PIN")
 				return
@@ -648,7 +665,7 @@ func (s *server) handleFamilyResetPIN(w http.ResponseWriter, r *http.Request) {
 	httpError(w, 404, "child not found")
 }
 func (s *server) handleFamilySignoutChildren(w http.ResponseWriter, r *http.Request) {
-	if e := s.familyStore.DeleteSessions(familyFrom(r).FamilyID, r.PathValue("id")); e != nil {
+	if e := s.familySessions.DeleteSessions(familyFrom(r).FamilyID, r.PathValue("id")); e != nil {
 		httpError(w, 500, "could not sign out devices")
 		return
 	}
@@ -678,6 +695,206 @@ func (s *server) handleFamilyExport(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]any{"email": f.Email, "site": f.SiteID, "familyCode": f.Code, "settings": map[string]any{"showScore": f.ShowScore, "showHome": f.ShowHome, "weights": f.Weights}, "children": children})
 }
+
+func (s *server) handleFamilyEditChild(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		Name   string `json:"name"`
+		Colour string `json:"colour"`
+	}
+	if !decodeFamily(r, w, &q) || !s.familyNameRE.MatchString(strings.TrimSpace(q.Name)) || !validChildColour(q.Colour) {
+		httpError(w, 400, "check the child name and colour")
+		return
+	}
+	f, err := s.familyStore.Get(familyFrom(r).FamilyID)
+	if err != nil {
+		httpError(w, 404, "family not found")
+		return
+	}
+	for i := range f.Children {
+		if f.Children[i].ID == r.PathValue("id") {
+			f.Children[i].Name = strings.TrimSpace(q.Name)
+			f.Children[i].Colour = q.Colour
+			if s.familyStore.Save(f) != nil {
+				httpError(w, 500, "could not save child")
+				return
+			}
+			writeJSON(w, publicFamily(f))
+			return
+		}
+	}
+	httpError(w, 404, "child not found")
+}
+func (s *server) handleFamilyRotateCode(w http.ResponseWriter, r *http.Request) {
+	f, err := s.familyStore.Get(familyFrom(r).FamilyID)
+	if err != nil {
+		httpError(w, 404, "family not found")
+		return
+	}
+	f.Code = randomFamilyID(8)
+	if s.familyStore.Save(f) != nil {
+		httpError(w, 500, "could not save family code")
+		return
+	}
+	writeJSON(w, map[string]string{"code": f.Code})
+}
+func (s *server) parentPasswordMatches(f familyRecord, password string) bool {
+	return subtle.ConstantTimeCompare(s.familyPasswordHash(password, decodeHex(f.Salt), f.Iter), decodeHex(f.Hash)) == 1
+}
+func (s *server) handleFamilyChangePassword(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		Current  string `json:"currentPassword"`
+		Password string `json:"password"`
+	}
+	if !decodeFamily(r, w, &q) {
+		httpError(w, 400, "bad request")
+		return
+	}
+	ip := clientIP(r)
+	if s.lockedOut(ip) {
+		httpError(w, 429, "too many attempts")
+		return
+	}
+	f, e := s.familyStore.Get(familyFrom(r).FamilyID)
+	if e != nil {
+		httpError(w, 404, "family not found")
+		return
+	}
+	if !s.parentPasswordMatches(f, q.Current) {
+		s.recordFail(ip)
+		httpError(w, 401, "current password is incorrect")
+		return
+	}
+	if len(q.Password) < 10 || len(q.Password) > 1024 {
+		httpError(w, 400, "password must contain at least 10 characters")
+		return
+	}
+	f.Salt = randomHex(16)
+	f.Hash = hex.EncodeToString(s.familyPasswordHash(q.Password, []byte(f.Salt), pbkdfIter))
+	f.Iter = pbkdfIter
+	f.MustChangePassword = false
+	if s.familyStore.Save(f) != nil {
+		httpError(w, 500, "could not save password")
+		return
+	}
+	s.clearFails(ip)
+	writeJSON(w, map[string]bool{"ok": true})
+}
+func (s *server) handleFamilyChangeEmail(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		Current string `json:"currentPassword"`
+		Email   string `json:"email"`
+	}
+	if !decodeFamily(r, w, &q) {
+		httpError(w, 400, "bad request")
+		return
+	}
+	f, e := s.familyStore.Get(familyFrom(r).FamilyID)
+	if e != nil {
+		httpError(w, 404, "family not found")
+		return
+	}
+	ip := clientIP(r)
+	if s.lockedOut(ip) {
+		httpError(w, 429, "too many attempts")
+		return
+	}
+	if !s.parentPasswordMatches(f, q.Current) {
+		s.recordFail(ip)
+		httpError(w, 401, "current password is incorrect")
+		return
+	}
+	q.Email = strings.ToLower(strings.TrimSpace(q.Email))
+	if !s.familyEmailRE.MatchString(q.Email) {
+		httpError(w, 400, "invalid email address")
+		return
+	}
+	if other, e := s.familyStore.FindByEmail(q.Email); e == nil && other.ID != f.ID {
+		httpError(w, 409, "email address is already in use")
+		return
+	}
+	f.Email = q.Email
+	if s.familyStore.Save(f) != nil {
+		httpError(w, 500, "could not save email")
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+func (s *server) handleFamilySignoutAll(w http.ResponseWriter, r *http.Request) {
+	f := familyFrom(r)
+	if s.familySessions.DeleteParentSessions(f.FamilyID) != nil {
+		httpError(w, 500, "could not sign out devices")
+		return
+	}
+	s.clearFamilyCookie(w, "salah_parent")
+	writeJSON(w, map[string]bool{"ok": true})
+}
+func (s *server) handleFamilyDeleteSelf(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		Current string `json:"currentPassword"`
+		Confirm string `json:"confirm"`
+	}
+	if !decodeFamily(r, w, &q) {
+		httpError(w, 400, "bad request")
+		return
+	}
+	f, e := s.familyStore.Get(familyFrom(r).FamilyID)
+	if e != nil {
+		httpError(w, 404, "family not found")
+		return
+	}
+	if q.Confirm != "DELETE FAMILY" {
+		httpError(w, 400, "type DELETE FAMILY to confirm")
+		return
+	}
+	ip := clientIP(r)
+	if s.lockedOut(ip) {
+		httpError(w, 429, "too many attempts")
+		return
+	}
+	if !s.parentPasswordMatches(f, q.Current) {
+		s.recordFail(ip)
+		httpError(w, 401, "current password is incorrect")
+		return
+	}
+	if s.familyStore.Delete(f.ID) != nil {
+		httpError(w, 500, "could not delete family")
+		return
+	}
+	_ = s.familySessions.DeleteSessions(f.ID, "")
+	s.clearFamilyCookie(w, "salah_parent")
+	writeJSON(w, map[string]bool{"ok": true})
+}
+func (s *server) handleAdminFamilies(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.familyStore.List()
+	if err != nil {
+		httpError(w, 500, "could not list families")
+		return
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, f := range rows {
+		out = append(out, map[string]any{"id": f.ID, "email": f.Email, "childCount": len(f.Children), "lastActivity": f.LastActivity})
+	}
+	writeJSON(w, map[string]any{"families": out, "signupEnabled": s.familyStore.SignupEnabled()})
+}
+func (s *server) handleAdminFamilyResetPassword(w http.ResponseWriter, r *http.Request) {
+	f, err := s.familyStore.Get(r.PathValue("id"))
+	if err != nil {
+		httpError(w, 404, "family not found")
+		return
+	}
+	temporary := randomHex(12)
+	f.Salt = randomHex(16)
+	f.Hash = hex.EncodeToString(s.familyPasswordHash(temporary, []byte(f.Salt), pbkdfIter))
+	f.Iter = pbkdfIter
+	f.MustChangePassword = true
+	if s.familyStore.Save(f) != nil {
+		httpError(w, 500, "could not reset password")
+		return
+	}
+	_ = s.familySessions.DeleteParentSessions(f.ID)
+	writeJSON(w, map[string]string{"temporaryPassword": temporary})
+}
+
 func (s *server) handleDeleteFamily(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !siteIDRe.MatchString(id) {
@@ -688,7 +905,7 @@ func (s *server) handleDeleteFamily(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 500, "could not delete family")
 		return
 	}
-	_ = s.familyStore.DeleteSessions(id, "")
+	_ = s.familySessions.DeleteSessions(id, "")
 	writeJSON(w, map[string]bool{"ok": true})
 }
 func (s *server) handleChildLogin(w http.ResponseWriter, r *http.Request) {
@@ -717,14 +934,14 @@ func (s *server) handleChildLogin(w http.ResponseWriter, r *http.Request) {
 		ok = false
 	}
 	pinKey := f.ID + ":" + child.ID
-	if ok && childPinLocked(pinKey) {
+	if ok && s.childPinLocked(pinKey) {
 		httpError(w, 429, "too many attempts")
 		return
 	}
-	if !ok || !childPINRE.MatchString(q.PIN) || subtle.ConstantTimeCompare(passwordHash(q.PIN, decodeHex(child.Salt), child.Iter), decodeHex(child.Hash)) != 1 {
+	if !ok || !s.childPINRE.MatchString(q.PIN) || subtle.ConstantTimeCompare(s.familyPasswordHash(q.PIN, decodeHex(child.Salt), child.Iter), decodeHex(child.Hash)) != 1 {
 		s.recordFail(ip)
 		if ok {
-			failChildPIN(pinKey)
+			s.failChildPIN(pinKey)
 		} else {
 			s.recordFail(globalFamilyLoginKey)
 		}
@@ -733,47 +950,50 @@ func (s *server) handleChildLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.clearFails(ip)
 	s.clearFails(globalFamilyLoginKey)
-	clearChildPIN(pinKey)
+	s.clearChildPIN(pinKey)
 	if e := s.setFamilyCookie(w, r, f, child.ID); e != nil {
 		httpError(w, 429, "family session limit reached")
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
-func childPinLocked(key string) bool {
-	familyPinFailures.Lock()
-	defer familyPinFailures.Unlock()
-	f := familyPinFailures.items[key]
+func (s *server) childPinLocked(key string) bool {
+	s.familyPinFailures.Lock()
+	defer s.familyPinFailures.Unlock()
+	f := s.familyPinFailures.items[key]
 	if f.until.IsZero() {
 		return false
 	}
 	if time.Now().After(f.until) {
-		delete(familyPinFailures.items, key)
+		delete(s.familyPinFailures.items, key)
 		return false
 	}
 	return true
 }
-func failChildPIN(key string) {
-	familyPinFailures.Lock()
-	defer familyPinFailures.Unlock()
-	f := familyPinFailures.items[key]
+func (s *server) failChildPIN(key string) {
+	s.familyPinFailures.Lock()
+	defer s.familyPinFailures.Unlock()
+	if s.familyPinFailures.items == nil {
+		s.familyPinFailures.items = map[string]familyPinFailure{}
+	}
+	f := s.familyPinFailures.items[key]
 	f.count++
 	if f.count >= 5 {
 		f.until = time.Now().Add(15 * time.Minute)
 	}
-	familyPinFailures.items[key] = f
+	s.familyPinFailures.items[key] = f
 }
-func clearChildPIN(key string) {
-	familyPinFailures.Lock()
-	delete(familyPinFailures.items, key)
-	familyPinFailures.Unlock()
+func (s *server) clearChildPIN(key string) {
+	s.familyPinFailures.Lock()
+	delete(s.familyPinFailures.items, key)
+	s.familyPinFailures.Unlock()
 }
 func (s *server) findChild(code, name string) (familyRecord, familyChild, bool) {
 	return s.familyStore.FindChild(code, name)
 }
 func (s *server) handleChildLogout(w http.ResponseWriter, r *http.Request) {
 	if c, e := r.Cookie("salah_child"); e == nil {
-		_ = s.familyStore.DeleteSession(hashSessionToken(c.Value))
+		_ = s.familySessions.DeleteSession(hashSessionToken(c.Value))
 	}
 	s.clearFamilyCookie(w, "salah_child")
 	writeJSON(w, map[string]bool{"ok": true})
@@ -829,7 +1049,7 @@ func (s *server) handleTrackScore(w http.ResponseWriter, r *http.Request) {
 	}
 	date := r.URL.Query().Get("date")
 	if date == "" {
-		date = time.Now().Format("2006-01-02")
+		date = time.Now().In(s.familySiteLocation(f.SiteID)).Format("2006-01-02")
 	}
 	loc := s.familySiteLocation(f.SiteID)
 	d, e := time.ParseInLocation("2006-01-02", date, loc)
@@ -927,6 +1147,7 @@ func (s *server) handleTrackLog(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	saveFamilyLog(&f, c.ID, q.Date, q.Prayer, q.Value, q.MutationID, at, q.PrayerStart, q.PrayerEnd)
+	f.LastActivity = time.Now().UTC()
 	if s.familyStore.Save(f) != nil {
 		httpError(w, 500, "could not save log")
 		return
@@ -938,12 +1159,12 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	notFound := func() {
 		if key != "" {
-			recordFamilyScreenFailure(clientIP(r))
+			s.recordFamilyScreenFailure(clientIP(r))
 		}
 		http.NotFound(w, r)
 	}
 	ip := clientIP(r)
-	if familyScreenRateLimited(ip) {
+	if s.familyScreenRateLimited(ip) {
 		notFound()
 		return
 	}
@@ -982,7 +1203,7 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 		notFound()
 		return
 	}
-	clearFamilyScreenFailures(ip)
+	s.clearFamilyScreenFailures(ip)
 	loc := s.familySiteLocation(site)
 	now := time.Now().In(loc)
 	wday := (int(now.Weekday()) + 6) % 7

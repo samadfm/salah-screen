@@ -1,0 +1,19 @@
+# Hosted family tracker plan
+
+The family tracker is self hosted today. Family records and sessions are accessed through `FamilyStore` and `FamilySessionStore`; the JSON implementation writes under the configured data directory. Authentication state, family creation coordination and family screen/PIN failure counters live on each `server`. Family dates use the time zone from the selected site's stored configuration and fall back to UTC if it is missing or invalid. No family date calculation should use the machine's local time zone. Cookies are already separate for the main admin, parent and child.
+
+## Required changes for a hosted multi tenant service
+
+1. **Define tenant identity and ownership.** Add an explicit tenant ID to family records, child records where needed, family sessions and every storage lookup. Resolve the tenant from a trusted authenticated host or account mapping, never from a client supplied ID alone. Make all store queries include tenant ID and enforce unique email addresses within the intended tenant scope.
+2. **Implement PostgreSQL storage.** Build a PostgreSQL `FamilyStore` with migrations, transactions, concurrency-safe child updates and year/date indexed prayer logs. Implement `FamilySessionStore` separately with tenant scoped session lookups, expiry and revocation. Keep the JSON store for self hosted installs and run the same store contract tests against both.
+3. **Build hosted password recovery.** Replace the no operation `PasswordResetSender` with a tenant-branded email sender. Issue random, single-use, short-lived reset tokens, store only token hashes, rate limit requests, avoid account enumeration, and require the parent to choose a new password. Keep the current admin-issued temporary password flow for self hosted servers.
+4. **Require HTTPS for hosted cookies.** Set secure cookies only behind a trusted TLS termination boundary, reject insecure hosted requests, and retain separate parent and child cookie names and strict same-site behavior.
+5. **Add tenant rate limits.** Move login, PIN, reset-email and family-screen limits to shared storage so every application instance enforces the same per-tenant and per-account limits. Keep the current IP limits as an additional boundary and retain PBKDF2 `hashSlots` as a per-process CPU guard.
+6. **Set up backups and recovery.** Encrypt scheduled database backups, copy them to a separate failure domain, define restore point and recovery time targets, test tenant scoped restores, and monitor backup completion.
+7. **Encrypt stored data.** Use managed encryption at rest for database volumes and backups, restrict service and operator access, and document key rotation and incident procedures. Evaluate application-level encryption for especially sensitive fields before launch.
+8. **Publish privacy terms and obtain consent.** Write a privacy policy that identifies the controller, purposes, subprocessors, rights and contact route. Establish an age-appropriate parental consent flow and record consent version, time and tenant.
+9. **Set data retention and deletion rules.** Choose retention periods for prayer history, deleted accounts, reset tokens, audit events and backups. Automate tenant export, deletion and backup expiry, and document the limits of deletion from retained backups.
+
+## Build order
+
+Complete steps 1 and 2 first, with tenant isolation tests before moving any user data. Then build hosted password recovery (3) and HTTPS enforcement (4). Add shared tenant rate limits (5), followed by backup and restore operations (6). Finish encryption review (7), privacy and parental consent (8), then retention automation (9). Do not open hosted sign ups until tenant isolation, recovery, secure cookies, rate limits, backup restore and privacy/consent checks have passed in a production-like environment.

@@ -22,10 +22,6 @@ type FamilyStore interface {
 	Create(familyRecord) error
 	Save(familyRecord) error
 	Delete(string) error
-	Session(string) (familySession, bool)
-	SaveSession(familySession) error
-	DeleteSessions(string, string) error
-	DeleteSession(string) error
 	FindByEmail(string) (familyRecord, error)
 	FindChild(string, string) (familyRecord, familyChild, bool)
 	List() ([]familyRecord, error)
@@ -33,20 +29,39 @@ type FamilyStore interface {
 	SetSignupEnabled(bool) error
 }
 
+// FamilySessionStore isolates family authentication sessions for a hosted store.
+type FamilySessionStore interface {
+	Session(string) (familySession, bool)
+	SaveSession(familySession) error
+	DeleteSessions(string, string) error
+	DeleteParentSessions(string) error
+	DeleteSession(string) error
+}
+
+// PasswordResetSender emails a single-use reset URL in a hosted deployment.
+type PasswordResetSender interface {
+	SendPasswordReset(email, resetURL string) error
+}
+type NoopPasswordResetSender struct{}
+
+func (NoopPasswordResetSender) SendPasswordReset(string, string) error { return nil }
+
 type familyRecord struct {
-	ID            string                          `json:"id"`
-	SiteID        string                          `json:"siteId"`
-	Code          string                          `json:"code"`
-	Email         string                          `json:"email"`
-	Salt          string                          `json:"salt"`
-	Hash          string                          `json:"hash"`
-	Iter          int                             `json:"iter"`
-	ShowScore     bool                            `json:"showScore"`
-	ShowHome      bool                            `json:"showHome"`
-	ScreenKeyHash string                          `json:"screenKeyHash,omitempty"`
-	Weights       familyWeights                   `json:"weights"`
-	Children      []familyChild                   `json:"children"`
-	Logs          map[string]map[string]familyLog `json:"logs,omitempty"`
+	ID                 string                          `json:"id"`
+	SiteID             string                          `json:"siteId"`
+	Code               string                          `json:"code"`
+	Email              string                          `json:"email"`
+	Salt               string                          `json:"salt"`
+	Hash               string                          `json:"hash"`
+	Iter               int                             `json:"iter"`
+	LastActivity       time.Time                       `json:"lastActivity,omitempty"`
+	MustChangePassword bool                            `json:"mustChangePassword,omitempty"`
+	ShowScore          bool                            `json:"showScore"`
+	ShowHome           bool                            `json:"showHome"`
+	ScreenKeyHash      string                          `json:"screenKeyHash,omitempty"`
+	Weights            familyWeights                   `json:"weights"`
+	Children           []familyChild                   `json:"children"`
+	Logs               map[string]map[string]familyLog `json:"logs,omitempty"`
 }
 type familyChild struct {
 	ID     string `json:"id"`
@@ -344,6 +359,25 @@ func (s *jsonFamilyStore) DeleteSessions(familyID, childID string) error {
 	out := v[:0]
 	for _, x := range v {
 		if x.FamilyID != familyID || (childID != "" && x.ChildID != childID) {
+			out = append(out, x)
+		}
+	}
+	b, e := json.Marshal(out)
+	if e != nil {
+		return e
+	}
+	return writeFileAtomic(s.sessionPath(), b, 0600)
+}
+func (s *jsonFamilyStore) DeleteParentSessions(familyID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, e := s.allSessions()
+	if e != nil {
+		return e
+	}
+	out := v[:0]
+	for _, x := range v {
+		if x.FamilyID != familyID || x.ChildID != "" {
 			out = append(out, x)
 		}
 	}

@@ -212,11 +212,11 @@ func TestHashBusyTimeout(t *testing.T) {
 	s.hashTimeout = 25 * time.Millisecond
 
 	// Occupy both hash slots to simulate saturated Raspberry Pi CPU
-	hashSlots <- struct{}{}
-	hashSlots <- struct{}{}
+	s.hashSlots <- struct{}{}
+	s.hashSlots <- struct{}{}
 	defer func() {
-		<-hashSlots
-		<-hashSlots
+		<-s.hashSlots
+		<-s.hashSlots
 	}()
 
 	req := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/login",

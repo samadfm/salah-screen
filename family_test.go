@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +38,100 @@ func TestFamilyScoringAndRange(t *testing.T) {
 	}
 }
 
+func TestFamilyAccountRoutesAndAuthRules(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentToken := "account-parent-token"
+	salt := "00112233445566778899aabbccddeeff"
+	f := familyRecord{ID: "accountfamily", SiteID: mainSite, Email: "parent@example.org", Code: "familycode", Salt: salt, Hash: hex.EncodeToString(s.familyPasswordHash("current-password", []byte(salt), 1)), Iter: 1, Children: []familyChild{{ID: "accountchild", Name: "Ari", Colour: "blue"}}, Logs: map[string]map[string]familyLog{}}
+	if err = s.familyStore.Create(f); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.familySessions.SaveSession(familySession{TokenHash: hashSessionToken(parentToken), FamilyID: f.ID, Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	childToken := "account-child-token"
+	if err = s.familySessions.SaveSession(familySession{TokenHash: hashSessionToken(childToken), FamilyID: f.ID, ChildID: "accountchild", Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	const adminToken = "account-admin-token"
+	s.sessMu.Lock()
+	s.sessions[adminToken] = time.Now().Add(time.Hour)
+	s.sessUser[adminToken] = mainAdmin
+	s.sessMu.Unlock()
+	call := func(method, path, body, cookieName, token string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "http://localhost:8080"+path, strings.NewReader(body))
+		if cookieName != "" {
+			r.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		}
+		r.Header.Set("Origin", "http://localhost:8080")
+		r.Header.Set("X-Salah-Screen", "1")
+		w := httptest.NewRecorder()
+		s.handler().ServeHTTP(w, r)
+		return w
+	}
+	parent := func(method, path, body string) *httptest.ResponseRecorder {
+		return call(method, path, body, "salah_parent", parentToken)
+	}
+	if got := parent(http.MethodPut, "/api/family/children/accountchild", `{"name":"Ari Noor","colour":"green"}`); got.Code != http.StatusOK {
+		t.Fatalf("edit child route: %d %s", got.Code, got.Body.String())
+	}
+	if got := parent(http.MethodPost, "/api/family/code", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("rotate family code route: %d %s", got.Code, got.Body.String())
+	}
+	if got := parent(http.MethodPut, "/api/family/account/password", `{"currentPassword":"wrong","password":"new-password-123"}`); got.Code != http.StatusUnauthorized {
+		t.Fatalf("password route should require current password: %d", got.Code)
+	}
+	if got := parent(http.MethodPut, "/api/family/account/email", `{"currentPassword":"wrong","email":"new@example.org"}`); got.Code != http.StatusUnauthorized {
+		t.Fatalf("email route should require current password: %d", got.Code)
+	}
+	if got := parent(http.MethodDelete, "/api/family/account", `{"confirm":"wrong","currentPassword":"current-password"}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("family delete confirmation route: %d", got.Code)
+	}
+	if got := parent(http.MethodGet, "/api/family/me", "{}"); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"timezone"`) {
+		t.Fatalf("family me route: %d %s", got.Code, got.Body.String())
+	}
+	if got := parent(http.MethodPost, "/api/family/account/signout", `{}`); got.Code != http.StatusOK {
+		t.Fatalf("sign out all family sessions route: %d %s", got.Code, got.Body.String())
+	}
+	if _, ok := s.familySessions.Session(hashSessionToken(parentToken)); ok {
+		t.Fatal("sign out all left a parent session active")
+	}
+	if _, ok := s.familySessions.Session(hashSessionToken(childToken)); !ok {
+		t.Fatal("sign out all parent devices signed out the child")
+	}
+	if got := call(http.MethodGet, "/api/families", "", "salah_parent", parentToken); got.Code != http.StatusUnauthorized {
+		t.Fatalf("families list must reject parent session: %d", got.Code)
+	}
+	if got := call(http.MethodGet, "/api/families", "", "salah_session", adminToken); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "childCount") || strings.Contains(got.Body.String(), "logs") {
+		t.Fatalf("main admin families list: %d %s", got.Code, got.Body.String())
+	}
+	parentToken = "second-parent-token"
+	if err = s.familySessions.SaveSession(familySession{TokenHash: hashSessionToken(parentToken), FamilyID: f.ID, Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	reset := call(http.MethodPost, "/api/families/"+f.ID+"/reset-password", `{}`, "salah_session", adminToken)
+	if reset.Code != http.StatusOK {
+		t.Fatalf("admin family password reset: %d %s", reset.Code, reset.Body.String())
+	}
+	updated, err := s.familyStore.Get(f.ID)
+	if err != nil || !updated.MustChangePassword {
+		t.Fatalf("reset must require new password: %+v %v", updated, err)
+	}
+	if _, ok := s.familySessions.Session(hashSessionToken(parentToken)); ok {
+		t.Fatal("password reset left parent session active")
+	}
+	if _, ok := s.familySessions.Session(hashSessionToken(childToken)); !ok {
+		t.Fatal("parent password reset signed out a child session")
+	}
+	if got := call(http.MethodGet, "/api/families", "", "salah_session", parentToken); got.Code != http.StatusUnauthorized {
+		t.Fatalf("main admin route must require main admin cookie: %d", got.Code)
+	}
+}
+
 func TestFamilyStorePersistsYearFilesAndSessions(t *testing.T) {
 	dir := t.TempDir()
 	store := NewJSONFamilyStore(dir)
@@ -55,10 +150,11 @@ func TestFamilyStorePersistsYearFilesAndSessions(t *testing.T) {
 		t.Fatalf("year log file missing: %v", err)
 	}
 	sess := familySession{TokenHash: hashSessionToken("secret"), FamilyID: f.ID, ChildID: "child123", Expires: time.Now().Add(time.Hour)}
-	if err := store.SaveSession(sess); err != nil {
+	sessions := store.(FamilySessionStore)
+	if err := sessions.SaveSession(sess); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := NewJSONFamilyStore(dir).Session(sess.TokenHash); !ok {
+	if _, ok := NewJSONFamilyStore(dir).(FamilySessionStore).Session(sess.TokenHash); !ok {
 		t.Fatal("session did not survive store restart")
 	}
 }
@@ -175,7 +271,7 @@ func TestFamilySignupOffByDefaultAndCookiesCannotReachAdminAPIs(t *testing.T) {
 	}
 	parentToken, childToken := "parent-token", "child-token"
 	for _, sess := range []familySession{{TokenHash: hashSessionToken(parentToken), FamilyID: f.ID, Expires: time.Now().Add(time.Hour)}, {TokenHash: hashSessionToken(childToken), FamilyID: f.ID, ChildID: "child123", Expires: time.Now().Add(time.Hour)}} {
-		if err := s.familyStore.SaveSession(sess); err != nil {
+		if err := s.familySessions.SaveSession(sess); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -243,7 +339,7 @@ func TestOfflineTrackMutationIsAcceptedOnceAndPINLocks(t *testing.T) {
 	}
 	h := s.handler()
 	token := "track-token"
-	if err := s.familyStore.SaveSession(familySession{TokenHash: hashSessionToken(token), FamilyID: f.ID, ChildID: "child456", Expires: time.Now().Add(time.Hour)}); err != nil {
+	if err := s.familySessions.SaveSession(familySession{TokenHash: hashSessionToken(token), FamilyID: f.ID, ChildID: "child456", Expires: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	body := `{"date":"` + date + `","prayer":"fajr","value":"on-time","mutationId":"offline-uuid","loggedAt":"` + now.Format(time.RFC3339) + `","prayerEnd":"` + now.Add(time.Hour).Format(time.RFC3339) + `"}`
@@ -295,7 +391,7 @@ func TestOfflineTrackMutationIsAcceptedOnceAndPINLocks(t *testing.T) {
 			t.Fatalf("wrong PIN attempt %d returned %d", i+1, w.Code)
 		}
 	}
-	if !childPinLocked("family456:child456") {
+	if !s.childPinLocked("family456:child456") {
 		t.Fatal("five wrong PINs did not trigger a child lockout")
 	}
 }

@@ -51,6 +51,7 @@
     <button data-tab="slides">Slides</button>
     <button data-tab="security">Backup and security</button>
     <button data-tab="sites" id="sitesTabBtn" hidden>Sites and admins</button>
+    <button data-tab="families" id="familiesTabBtn" hidden>Families</button>
   </nav>
   </aside>
   <main class="admin-main">
@@ -214,6 +215,12 @@
     </div>
     <div id="newUserSites" class="grid3"></div>
     <button class="btn" type="button" id="addUserBtn">Add admin</button>
+  </section>
+
+  <section class="card tab" data-tab="families" hidden>
+    <h2>Families</h2>
+    <p class="help">Family accounts are listed by email, child count and last activity. Prayer entries are not shown here. Resetting a password signs out all family devices and shows a one time temporary password.</p>
+    <div id="familyList"></div>
   </section>
 
   <section class="card tab" data-tab="security" hidden>

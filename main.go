@@ -64,22 +64,31 @@ const (
 var errHashBusy = errors.New("authentication busy")
 
 type server struct {
-	dataDir      string
-	allowedHosts map[string]bool
-	trustProxy   bool
-	hashTimeout  time.Duration
-	mu           sync.RWMutex
-	sites        map[string]*siteData // config JSON per site, "main" is the default site
-	siteList     []siteInfo
-	users        map[string]*userInfo // extra admins, the main admin lives in auth.json
-	familyStore  FamilyStore
-	sessMu       sync.Mutex
-	sessions     map[string]time.Time
-	sessUser     map[string]string // session token to user name, mainAdmin for the main admin
-	failMu       sync.Mutex
-	fails        map[string]*failInfo
-	setupMu      sync.Mutex
-	setupCode    string
+	dataDir              string
+	allowedHosts         map[string]bool
+	trustProxy           bool
+	hashTimeout          time.Duration
+	hashSlots            chan struct{}
+	mu                   sync.RWMutex
+	sites                map[string]*siteData // config JSON per site, "main" is the default site
+	siteList             []siteInfo
+	users                map[string]*userInfo // extra admins, the main admin lives in auth.json
+	familyStore          FamilyStore
+	familySessions       FamilySessionStore
+	familyEmailRE        *regexp.Regexp
+	familyNameRE         *regexp.Regexp
+	childPINRE           *regexp.Regexp
+	familyCreateMu       sync.Mutex
+	familyPinFailures    familyFailureStore
+	familyScreenFailures familyFailureStore
+	passwordResetSender  PasswordResetSender
+	sessMu               sync.Mutex
+	sessions             map[string]time.Time
+	sessUser             map[string]string // session token to user name, mainAdmin for the main admin
+	failMu               sync.Mutex
+	fails                map[string]*failInfo
+	setupMu              sync.Mutex
+	setupCode            string
 }
 
 type failInfo struct {
@@ -169,17 +178,23 @@ func newServer(dataDir string, allowedHosts map[string]bool, trustProxy bool) (*
 		allowedHosts = map[string]bool{}
 	}
 	s := &server{
-		dataDir:      dataDir,
-		allowedHosts: allowedHosts,
-		trustProxy:   trustProxy,
-		hashTimeout:  2 * time.Second,
-		sessions:     map[string]time.Time{},
-		sessUser:     map[string]string{},
-		sites:        map[string]*siteData{},
-		users:        map[string]*userInfo{},
-		fails:        map[string]*failInfo{},
-		familyStore:  NewJSONFamilyStore(dataDir),
+		dataDir:             dataDir,
+		allowedHosts:        allowedHosts,
+		trustProxy:          trustProxy,
+		hashTimeout:         2 * time.Second,
+		hashSlots:           make(chan struct{}, 2),
+		sessions:            map[string]time.Time{},
+		sessUser:            map[string]string{},
+		sites:               map[string]*siteData{},
+		users:               map[string]*userInfo{},
+		fails:               map[string]*failInfo{},
+		familyStore:         NewJSONFamilyStore(dataDir),
+		familyEmailRE:       regexp.MustCompile("^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"),
+		familyNameRE:        regexp.MustCompile("^[^<>\\x00-\\x1f]{1,40}$"),
+		childPINRE:          regexp.MustCompile("^\\d{6}$"),
+		passwordResetSender: NoopPasswordResetSender{},
 	}
+	s.familySessions = s.familyStore.(FamilySessionStore)
 	if err := s.loadConfig(); err != nil {
 		return nil, err
 	}
@@ -413,19 +428,17 @@ func (s *server) hasPassword() bool {
 	return err == nil
 }
 
-var hashSlots = make(chan struct{}, 2)
-
 func (s *server) hashPassword(pw string, salt []byte, iter int) ([]byte, error) {
 	timeout := s.hashTimeout
 	if timeout <= 0 {
 		timeout = 2 * time.Second
 	}
 	select {
-	case hashSlots <- struct{}{}:
+	case s.hashSlots <- struct{}{}:
 	case <-time.After(timeout):
 		return nil, errHashBusy
 	}
-	defer func() { <-hashSlots }()
+	defer func() { <-s.hashSlots }()
 	return pbkdf2.Key(sha256.New, pw, salt, iter, 32)
 }
 
