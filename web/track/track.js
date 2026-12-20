@@ -394,7 +394,7 @@
     $('menu').hidden = !open; $('menuBtn').setAttribute('aria-expanded', String(open));
   };
   document.addEventListener('click', function (e) { if (!$('menu').hidden && !$('menu').contains(e.target)) closeMenu(); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMenu(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('menu').hidden) { closeMenu(); $('menuBtn').focus(); } });
   document.querySelectorAll('#menu [data-route]').forEach(function (b) {
     b.onclick = function () {
       closeMenu();
@@ -436,6 +436,8 @@
     });
   };
   window.addEventListener('online', sync);
+  // Refresh Today every minute so a prayer unlocks as soon as its time starts.
+  setInterval(function () { if (child && currentRoute() === 'today') renderToday(); }, 60000);
 
   // Open the app: the signed in cookie lasts a year, so a returning child goes straight to Today.
   api('GET', 'track/me').then(start).catch(function (err) {

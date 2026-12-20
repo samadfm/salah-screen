@@ -389,39 +389,6 @@
     }, secs * 1000);
   }
 
-  function renderFamilyStars(node) {
-    node.appendChild(el('div', 's-title', 'This week'));
-    var week = el('div', 'family-week');
-    var days = el('div', 'family-days');
-    ['M','T','W','T','F','S','S'].forEach(function (d) { days.appendChild(el('span', '', d)); });
-    week.appendChild(days);
-    familySummary.children.forEach(function (child) {
-      var row = el('div', 'family-row');
-      var nameNode = el('b', 'family-name family-color-' + child.colour, child.name); row.appendChild(nameNode);
-      var circles = el('div', 'family-circles');
-      (child.stars || []).forEach(function (count, i) {
-        var day = el('span', 'family-day' + (child.extra && child.extra[i] ? ' extra' : ''));
-        day.setAttribute('aria-label', String(count) + ' stars');
-        for (var j = 0; j < 5; j++) day.appendChild(el('i', j < count ? 'filled' : ''));
-        if (child.extra && child.extra[i]) day.appendChild(el('small', '', '★'));
-        circles.appendChild(day);
-      });
-      row.appendChild(circles); row.appendChild(el('strong', 'family-total', String(child.total || 0) + ' ★')); week.appendChild(row);
-      var today = el('div', 'family-today');
-      ['Fajr','Zuhr','Asr','Maghrib','Isha'].forEach(function (label, i) {
-        var status = (child.today || [])[i] || 'pending';
-        var mark = el('span', 'prayer-mark ' + (status === 'on-time' ? 'on-time' : status === 'qaza' ? 'qaza' : 'pending'));
-        mark.textContent = label; mark.setAttribute('aria-label', label + ': ' + (status === 'on-time' ? 'prayed on time' : status === 'qaza' ? 'prayed as qaza' : 'not prayed yet'));
-        today.appendChild(mark);
-      });
-      var todayTotal = (child.today || []).filter(function (v) { return v === 'on-time' || v === 'qaza'; }).length;
-      today.appendChild(el('span', 'today-stars', todayTotal + ' ★ today'));
-      if (child.scoreToday != null && child.scoreWeek != null) today.appendChild(el('span', 'today-scores', Math.round(child.scoreToday) + '/100 today · ' + Math.round(child.scoreWeek) + '/100 week'));
-      week.appendChild(today);
-    });
-    node.appendChild(week);
-  }
-
   var familyPage = 0;
   function renderFamilyStarsV2(node) {
     node.textContent = '';

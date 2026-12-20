@@ -4,7 +4,7 @@
 (function (global) {
   'use strict';
 
-  /* ---------- QR code: byte mode, error correction level M, versions 1 to 40 ---------- */
+  /* ---------- QR code: meant for short links (e.g. /track/?site=<id>); byte mode, ECC M, versions 1 to 40 ---------- */
   var ECC_PER_BLOCK = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28];
   var NUM_BLOCKS = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49];
   var FORMAT_BITS_M = 0;

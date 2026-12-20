@@ -174,6 +174,19 @@ async function main() {
     // The admin Family section shows the child link, a QR code and 3 steps.
     await admin.locator('#homeFamily .child-box svg.qr-code').waitFor({ state: 'attached' });
     if (await admin.locator('#homeFamily .child-steps li').count() !== 3) throw new Error('Child box does not list 3 steps');
+    const qrCheck = await admin.evaluate(() => {
+      const m = window.SalahScreen.qrMatrix('http://192.168.1.50:8080/track/?site=main');
+      const n = m.length;
+      const hasFinder = (ox, oy) => {
+        for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
+          const want = x === 0 || x === 6 || y === 0 || y === 6 || (x >= 2 && x <= 4 && y >= 2 && y <= 4);
+          if (m[oy + y][ox + x] !== want) return false;
+        }
+        return true;
+      };
+      return { n, ok: n === 29 && hasFinder(0, 0) && hasFinder(n - 7, 0) && hasFinder(0, n - 7) };
+    });
+    if (!qrCheck.ok) throw new Error(`Child QR matrix check failed: ${JSON.stringify(qrCheck)}`);
     // Child menu and routes.
     await childPage.locator('#menuBtn').click();
     await childPage.locator('#menu [data-route="history"]').click();
