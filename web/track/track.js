@@ -1,6 +1,6 @@
 'use strict';
 (function(){
-  var $=function(id){return document.getElementById(id)}, site=new URLSearchParams(location.search).get('site')||'main';
+  var M=window.SalahScreen, $=function(id){return document.getElementById(id)}, site=new URLSearchParams(location.search).get('site')||'main';
   var child=null,logs={},cfg=null,dayScore=null,dayOffset=0,queueKey='salah.track.queue.'+site,prayers=['fajr','dhuhr','asr','maghrib','isha'];
   function api(method,path,data){return fetch('/api/'+path,{method:method,headers:{'Content-Type':'application/json','X-Salah-Screen':'1'},body:data===undefined?undefined:JSON.stringify(data)}).then(function(r){return r.json().catch(function(){return {}}).then(function(j){if(!r.ok)throw Error(j.error||'Could not complete that request');return j})})}
   function siteDate(offset){var now=new Date(),p=M.zoneParts(now,cfg&&cfg.location.tz);var d=new Date(Date.UTC(p.y,p.m-1,p.d+offset));return d.toISOString().slice(0,10)}
