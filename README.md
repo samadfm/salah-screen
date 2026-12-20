@@ -6,26 +6,36 @@
 Turn any TV, monitor or tablet into a beautiful prayer display in a few minutes.
 Runs on a Raspberry Pi, an old PC, Windows, macOS, Linux or Android. No subscription, no account, no tracking.
 
+At home it also gives each child a **prayer tracker on their own phone**, with stars for every prayer and a weekly family board on the TV.
+
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 ![Runs on](https://img.shields.io/badge/runs%20on-Raspberry%20Pi%20%7C%20Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-0b7a5a)
 ![Offline](https://img.shields.io/badge/works-offline-0b7a5a)
 
-**[Live demo](https://samadfm.github.io/salah-screen/display/)**  ·  **[Not technical? Start with the step by step beginner's guide](docs/beginners-guide.md)**  ·  [Screenshots](#screenshots)  ·  [Install](#install)
+**[Live demo](https://samadfm.github.io/salah-screen/display/)**  ·  **[Not technical? Start with the step by step beginner's guide](docs/beginners-guide.md)**  ·  [Family prayer tracker](#prayer-tracker-for-children)  ·  [Screenshots](#screenshots)  ·  [Install](#install)
 
-<img src="docs/screenshots/masjid.png" alt="Salah Screen in masjid mode showing Adhan and Iqamah times, Jumu'ah, weather and a scrolling message" width="900">
+<img src="docs/screenshots/home-family-panel.png" alt="Salah Screen at home showing prayer times and the family stars board for the week" width="440"> <img src="docs/screenshots/masjid.png" alt="Salah Screen in masjid mode showing Adhan and Iqamah times, Jumu'ah, weather and a scrolling message" width="440">
+
+*Left: a home screen with the children's stars for the week. Right: a masjid screen with Adhan and Iqamah times.*
 
 </div>
 
 ## Videos
 
-* **[Salah Screen at home](docs/videos/home-explainer.mp4)**: first setup, adding children, the family prayer tracker and the home screen with everyone's stars.
-* **[Salah Screen in a masjid](docs/videos/masjid-explainer.mp4)**: first setup, Adhan and Iqamah times, announcements and the masjid display.
+| At home | In a masjid |
+|---|---|
+| [![Watch the home video](docs/videos/home-video.jpg)](docs/videos/home-explainer.mp4) | [![Watch the masjid video](docs/videos/masjid-video.jpg)](docs/videos/masjid-explainer.mp4) |
+| Setup, adding children, the prayer tracker and the family stars on the TV | Setup, Adhan and Iqamah times, announcements and the masjid display |
+
+Click a picture to play the video in GitHub's player.
 
 ## Why
 
 Masjid display boxes usually cost money every month, need an account in someone else's cloud, and stop working when the internet drops. Many families also want the same screen at home, with when each prayer starts and ends.
 
 Salah Screen is one small program that you own. It calculates prayer times on the screen itself, so it keeps working without internet, and you manage everything from your phone.
+
+Most masjids already have a display, but most homes do not, even though almost every family has a spare TV, Android box or old laptop. Salah Screen turns that spare screen into a prayer screen, and helps children build the habit of salah with stars instead of reminders.
 
 ## Features
 
@@ -40,12 +50,32 @@ Salah Screen is one small program that you own. It calculates prayer times on th
 | **Adhan sound** at the start time of each prayer, built in or your own recording | **Adhan sound** at each prayer time, with your own muezzin and a separate Fajr Adhan if you like |
 | Dim **night clock** that saves power | Donation and Zakat slides with your QR code, Hajj and Umrah posters |
 | Works on any TV, tablet or old monitor | Scrolling message bar, masjid name and logo |
+| Slides for duas, surahs, tasbih reminders and family photos | Paste your own yearly timetable, including Iqamah times |
+| **Children's prayer tracker** on their own iPhone or Android phone | **Several masjids on one server**, each with its own admin |
+| On time or Qaza for each Fard prayer, plus Sunnah, Witr and Nafl such as Tahajjud and Duha | Admins get Edit or View rights for the masjids they look after |
+| A star for every prayer and an attendance style history for each child | **Live preview** of every change before you save |
+| Parents see day, week and month history with a **score out of 100**; children see stars, and the score only if you allow it | Each screen joins with one link, or one command on a Raspberry Pi |
+| **Family stars board** on the TV for the whole week | Family details are never shown in masjid mode |
 
 Mix them as you like: a home can show Iqamah times, and a masjid can show start and end times.
 
 **Accurate prayer times anywhere in the world.** Built on the well tested [adhan-js](https://github.com/batoulapps/adhan-js) library with 12 calculation methods (Muslim World League, ISNA, Egypt, Karachi, Umm al-Qura, Dubai, Qatar, Kuwait, Singapore, Turkey, Tehran, Moonsighting Committee), standard or Hanafi Asr, high latitude rules for places like the UK and Canada, minute corrections and Hijri date correction. A masjid can also paste its own yearly timetable, including Iqamah times for each day.
 
 ## Screenshots
+
+### Prayer tracker for children
+
+Each child signs in once with the family code, their first name and a 6 digit PIN, then adds the page to their home screen like an app.
+
+| Today on iPhone | After marking Fajr | My prayers | My profile | Today on Android |
+|---|---|---|---|---|
+| ![Child's today page on iPhone](docs/screenshots/child-today-iphone.png) | ![Fajr marked on time with a star](docs/screenshots/child-marked-iphone.png) | ![Attendance style history](docs/screenshots/child-my-prayers.png) | ![Profile with picture and display name](docs/screenshots/child-profile.png) | ![Child's today page on Android](docs/screenshots/child-today-android.png) |
+
+| Parent: add children, family code and QR | Parent: prayer tracker and scores |
+|---|---|
+| ![Family page in the admin console with the QR code](docs/screenshots/parent-family-setup.png) | ![Prayer tracker showing each child's prayers today](docs/screenshots/parent-prayer-tracker.png) |
+
+### Home and masjid screens
 
 | Home, daytime | Home, after Maghrib |
 |---|---|
@@ -54,6 +84,10 @@ Mix them as you like: a home can show Iqamah times, and a masjid can show start 
 | Masjid slides | Phone reminder before Iqamah |
 |---|---|
 | ![Masjid mode with a hadith slide](docs/screenshots/masjid-slide.png) | ![Please switch off your phone reminder](docs/screenshots/phone-reminder.png) |
+
+| Several masjids on one server |
+|---|
+| ![Sites and admins page for several masjids](docs/screenshots/masjid-sites.png) |
 
 | Night clock | Settings from your phone | Portrait screens |
 |---|---|---|
@@ -127,7 +161,7 @@ One Salah Screen server can run many sites, for example all the masjids of a com
 
 Screens work out the prayer times themselves and keep the last settings, so they keep running if the server or internet goes down for a while. For a cloud server, put it behind HTTPS (for example Caddy) and start it with `-allow-host your.domain -trust-proxy`.
 
-## Family prayer tracker
+## Family prayer tracker for children
 
 ### Home install
 
