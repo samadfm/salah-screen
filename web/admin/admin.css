@@ -34,6 +34,7 @@ input[type=checkbox]{width:auto;margin:0}input[type=color]{height:42px;padding:2
 @media(max-width:340px){.bar{padding:8px}.title{font-size:.95rem}.actions .btn{padding:7px 8px}.iq-row{gap:4px}}
 
 /* Family section */
+.tabs{top:var(--admin-header-height,58px)}
 .child-box{background:#f3f7f4;border-radius:12px;padding:14px;margin:14px 0}
 .child-link{overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace;font-size:.9rem}
 .qr-box svg{width:180px;height:180px;display:block;margin:10px 0;border:1px solid #cfd9d3}

@@ -681,7 +681,7 @@ func (s *server) isSecureRequest(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
-	if !s.trustProxy && !isLoopbackRemote(r.RemoteAddr) {
+	if !s.trustProxy {
 		return false
 	}
 	proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")

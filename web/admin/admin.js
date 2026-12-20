@@ -524,9 +524,7 @@
   function preview() {
     try {
       if (!M.validTimeZone(cfg.location.tz)) throw new Error('invalid time zone ' + (cfg.location.tz || '(empty)'));
-      var s = M.schedule(cfg, new Date()), rows = s.rows.map(function (r) {
-        return '<tr><td>' + r.key + '</td><td>' + M.fmtTime(r.start, cfg) + '</td><td>' + M.fmtTime(r.end, cfg) + '</td><td>' + M.fmtTime(r.iqamah, cfg) + '</td></tr>';
-      }).join('');
+      var s = M.schedule(cfg, new Date());
       var preview = $('preview'); preview.textContent = '';
       var table = document.createElement('table'), head = document.createElement('tr');
       ['Prayer', 'Starts', 'Ends', 'Iqamah'].forEach(function (label) { var th = document.createElement('th'); th.textContent = label; head.appendChild(th); });

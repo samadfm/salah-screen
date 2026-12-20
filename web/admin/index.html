@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -7,7 +7,6 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.github.com; base-uri 'none'; form-action 'self'">
 <title>Salah Screen admin</title>
 <link rel="stylesheet" href="admin.css">
-<link rel="stylesheet" href="sticky.css">
 </head>
 <body>
 <header class="bar" id="bar">
@@ -160,7 +159,7 @@
     <label>Weather seconds <input type="number" min="15" max="600" data-path="display.weatherSeconds"></label>
     <label>Scrolling message at the bottom (leave empty for none) <input data-path="display.ticker" maxlength="400"></label>
     <h3>Prayer names</h3>
-    <p class="help">Write them in any language, for example ÙØ¬Ø± or Fajr.</p>
+    <p class="help">Write them in any language, for example فجر or Fajr.</p>
     <div class="grid3" id="namesGrid"></div>
     <h3>Ramadan</h3>
     <label>Ramadan mode <select data-path="ramadan.mode"><option value="auto">Automatic during the month of Ramadan</option><option value="on">Always on</option><option value="off">Off</option></select></label>
@@ -246,7 +245,7 @@
       <h3>Create a family account</h3>
       <div class="grid2"><label>Parent email <input id="familyEmail" type="email" autocomplete="email"></label><label>Temporary password <input id="familyPassword" type="password" minlength="10" autocomplete="new-password"></label></div>
       <button class="btn" type="button" id="createFamilyBtn">Create family</button><p id="familyCreateResult" class="help"></p>
-      <p><a href="../family/" target="_blank" rel="noopener">Open family page</a> Â· <a href="../track/" target="_blank" rel="noopener">Open child tracker</a></p>
+      <p><a href="../family/" target="_blank" rel="noopener">Open family page</a> · <a href="../track/" target="_blank" rel="noopener">Open child tracker</a></p>
     </div>
     <div id="pwSection">
       <h2>Change password</h2>

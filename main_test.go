@@ -480,6 +480,28 @@ func TestMultiSitePermissions(t *testing.T) {
 	}
 }
 
+func TestIsSecureRequestTrustsProxyOnlyWhenEnabled(t *testing.T) {
+	sNoProxy, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sTrustProxy, err := newServer(t.TempDir(), nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, remote := range []string{"127.0.0.1:51000", "[::1]:51000", "192.168.1.77:51000"} {
+		req := httptest.NewRequest(http.MethodGet, "http://localhost:8080/", nil)
+		req.RemoteAddr = remote
+		req.Header.Set("X-Forwarded-Proto", "https")
+		if sNoProxy.isSecureRequest(req) {
+			t.Fatalf("expected isSecureRequest false for %s when trustProxy=false", remote)
+		}
+		if !sTrustProxy.isSecureRequest(req) {
+			t.Fatalf("expected isSecureRequest true for %s when trustProxy=true", remote)
+		}
+	}
+}
+
 func TestListUsersWhileDeletingSites(t *testing.T) {
 	s, err := newServer(t.TempDir(), nil, false)
 	if err != nil {

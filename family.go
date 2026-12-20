@@ -912,12 +912,12 @@ func (s *server) handleFamilyRemoveChild(w http.ResponseWriter, r *http.Request)
 		}
 		f.Logs[d] = logs
 	}
-	_ = s.familySessions.DeleteSessions(f.ID, id)
-	_ = s.familyStore.DeleteAvatar(f.ID, id)
 	if s.familyStore.Save(f) != nil {
 		httpError(w, 500, "could not save family")
 		return
 	}
+	_ = s.familySessions.DeleteSessions(f.ID, id)
+	_ = s.familyStore.DeleteAvatar(f.ID, id)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 func (s *server) handleFamilyResetPIN(w http.ResponseWriter, r *http.Request) {
@@ -1823,12 +1823,12 @@ func (s *server) removeChildAvatar(w http.ResponseWriter, familyID, childID stri
 		if f.Children[i].ID != childID {
 			continue
 		}
-		_ = s.familyStore.DeleteAvatar(familyID, childID)
 		f.Children[i].Avatar = ""
 		if s.familyStore.Save(f) != nil {
 			httpError(w, 500, "could not remove picture")
 			return
 		}
+		_ = s.familyStore.DeleteAvatar(familyID, childID)
 		writeJSON(w, familyChildProfileJSON(f.Children[i]))
 		return
 	}

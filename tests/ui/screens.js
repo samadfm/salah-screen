@@ -13,7 +13,7 @@ const outDir = path.join(__dirname, 'out');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'salah-screen-ui-'));
 const port = Number(process.env.SALAH_UI_PORT || (20000 + Math.floor(Math.random() * 30000)));
 const baseURL = `http://127.0.0.1:${port}`;
-const widths = [390, 1920];
+const widths = [360, 390, 768, 1024, 1366, 1920, 2560];
 
 function waitForServer(proc) {
   return new Promise((resolve, reject) => {
