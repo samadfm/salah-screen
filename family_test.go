@@ -182,6 +182,97 @@ func TestFamilyScoringAndRange(t *testing.T) {
 	}
 }
 
+func TestTrackPrayerKeysAgreeAcrossFamilyViews(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.setSiteConfig(mainSite, []byte(`{"site":{"mode":"home"},"location":{"tz":"UTC"}}`))
+	now := time.Now().UTC()
+	date := now.Format("2006-01-02")
+	const childToken = "five-prayer-child-token"
+	const parentToken = "five-prayer-parent-token"
+	const screenKey = "five-prayer-screen-key"
+	f := familyRecord{ID: "fiveprayerfamily", SiteID: mainSite, ShowHome: true, ShowScore: true, ScreenKeyHash: hashSessionToken(screenKey), Children: []familyChild{{ID: "fiveprayerchild", Name: "Ari Example", Colour: "blue"}}, Logs: map[string]map[string]familyLog{}}
+	if err := s.familyStore.Create(f); err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []familySession{{TokenHash: hashSessionToken(childToken), FamilyID: f.ID, ChildID: f.Children[0].ID, Expires: now.Add(time.Hour)}, {TokenHash: hashSessionToken(parentToken), FamilyID: f.ID, Expires: now.Add(time.Hour)}} {
+		if err := s.familySessions.SaveSession(session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(method, path, body, cookie, token string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "http://localhost:8080"+path, strings.NewReader(body))
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: cookie, Value: token})
+		}
+		req.Header.Set("Origin", "http://localhost:8080")
+		req.Header.Set("X-Salah-Screen", "1")
+		if method == http.MethodGet && strings.HasPrefix(path, "/api/family/screen") {
+			req.RemoteAddr = "192.0.2.50:1234"
+		}
+		res := httptest.NewRecorder()
+		s.handler().ServeHTTP(res, req)
+		return res
+	}
+	for i, prayer := range familyFardPrayers {
+		body := `{"date":"` + date + `","prayer":"` + prayer + `","value":"qaza","mutationId":"five-prayer-` + prayer + `","loggedAt":"` + now.Format(time.RFC3339) + `"}`
+		if got := call(http.MethodPost, "/api/track/log", body, "salah_child", childToken); got.Code != http.StatusOK {
+			t.Fatalf("log %s (index %d): %d %s", prayer, i, got.Code, got.Body.String())
+		}
+	}
+	track := call(http.MethodGet, "/api/track/score?date="+date, "", "salah_child", childToken)
+	parent := call(http.MethodGet, "/api/family/score?child="+f.Children[0].ID+"&from="+date+"&to="+date, "", "salah_parent", parentToken)
+	screen := call(http.MethodGet, "/api/family/screen?site=main&key="+screenKey, "", "", "")
+	for name, response := range map[string]*httptest.ResponseRecorder{"track score": track, "family score": parent, "family screen": screen} {
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+	var trackData struct {
+		Score familyDayScore `json:"score"`
+	}
+	var parentData struct {
+		Daily []struct {
+			Score familyDayScore `json:"score"`
+		} `json:"daily"`
+	}
+	var screenData struct {
+		Children []struct {
+			Today      []string `json:"today"`
+			ScoreToday float64  `json:"scoreToday"`
+		} `json:"children"`
+	}
+	if err := json.Unmarshal(track.Body.Bytes(), &trackData); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(parent.Body.Bytes(), &parentData); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(screen.Body.Bytes(), &screenData); err != nil {
+		t.Fatal(err)
+	}
+	if len(parentData.Daily) != 1 || len(screenData.Children) != 1 {
+		t.Fatalf("unexpected response shapes: %s %s", parent.Body.String(), screen.Body.String())
+	}
+	if trackData.Score != parentData.Daily[0].Score {
+		t.Fatalf("track and family score differ: %+v vs %+v", trackData.Score, parentData.Daily[0].Score)
+	}
+	if trackData.Score.Total != screenData.Children[0].ScoreToday {
+		t.Fatalf("track and screen scores differ: %.2f vs %.2f", trackData.Score.Total, screenData.Children[0].ScoreToday)
+	}
+	if trackData.Score.Qaza != 5 || trackData.Score.OnTime != 0 || trackData.Score.Total <= 0 {
+		t.Fatalf("qaza entries did not count as prayed: %+v", trackData.Score)
+	}
+	for i, status := range screenData.Children[0].Today {
+		if status != "qaza" {
+			t.Errorf("screen prayer %s = %q, want qaza", familyFardPrayers[i], status)
+		}
+	}
+}
+
 func TestFamilyAccountRoutesAndAuthRules(t *testing.T) {
 	s, err := newServer(t.TempDir(), nil, false)
 	if err != nil {

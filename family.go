@@ -1290,6 +1290,7 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 		Extra      []bool   `json:"extra"`
 		Total      int      `json:"total"`
 		Today      []string `json:"today"`
+		TodayStars int      `json:"todayStars"`
 		ScoreToday *float64 `json:"scoreToday,omitempty"`
 		ScoreWeek  *float64 `json:"scoreWeek,omitempty"`
 	}
@@ -1301,7 +1302,7 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 		}
 		today := now.Format("2006-01-02")
 		row := screenChild{Name: name, Colour: child.Colour, Stars: make([]int, 7), Extra: make([]bool, 7), Today: make([]string, 5)}
-		for i, prayer := range []string{"fajr", "zuhr", "asr", "maghrib", "isha"} {
+		for i, prayer := range familyFardPrayers {
 			status := found.Logs[today][child.ID+"|"+prayer].Fard
 			if status != "on-time" && status != "qaza" {
 				status = "pending"
@@ -1315,7 +1316,7 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 		}
 		for i := 0; i < 7; i++ {
 			date := monday.AddDate(0, 0, i).Format("2006-01-02")
-			for _, prayer := range []string{"fajr", "zuhr", "asr", "maghrib", "isha"} {
+			for _, prayer := range familyFardPrayers {
 				v := found.Logs[date][child.ID+"|"+prayer].Fard
 				if v == "on-time" || v == "qaza" {
 					row.Stars[i]++
@@ -1327,6 +1328,14 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 					row.Extra[i] = true
 					break
 				}
+			}
+		}
+		for k, log := range found.Logs[today] {
+			if strings.HasPrefix(k, child.ID+"|") {
+				if log.Sunnah {
+					row.TodayStars++
+				}
+				row.TodayStars += log.Nafl
 			}
 		}
 		children = append(children, row)

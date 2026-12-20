@@ -24,6 +24,8 @@ type familyDayScore struct {
 	Missed int     `json:"missed"`
 }
 
+var familyFardPrayers = [...]string{"fajr", "zuhr", "asr", "maghrib", "isha"}
+
 func defaultFamilyWeights() familyWeights {
 	return familyWeights{FardOnTime: 14, FardQaza: 7, Sunnah: 5, Nafl: 5}
 }
@@ -32,7 +34,7 @@ func scoreFamilyDay(logs map[string]map[string]familyLog, childID, date string, 
 		weights = defaultFamilyWeights()
 	}
 	var out familyDayScore
-	for _, p := range []string{"fajr", "zuhr", "asr", "maghrib", "isha"} {
+	for _, p := range familyFardPrayers {
 		l, ok := logs[date][childID+"|"+p]
 		if !ok {
 			continue

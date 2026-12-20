@@ -74,18 +74,18 @@ body{background:var(--bg);color:var(--text);font-family:system-ui,"Segoe UI",Rob
 .slide.img img{flex:1;min-height:0;width:100%;object-fit:contain}
 .slide.img .s-src{text-align:center}
 .slide.family-stars{padding:2vh 1.6vw}
-.family-week{display:flex;flex:1;min-height:0;flex-direction:column;justify-content:space-evenly;gap:.8vh}
+.family-week{display:flex;flex:1;min-height:0;flex-direction:column;justify-content:space-evenly;gap:1.3vh}
 .family-days,.family-row,.family-circles{display:flex;align-items:center;justify-content:space-between;gap:.5vw}
 .family-days{margin-left:20%;color:var(--muted);font-size:clamp(.65rem,1.2vw,1rem)}
-.family-name{max-width:20%;overflow:hidden;text-overflow:ellipsis;font-size:clamp(.8rem,1.5vw,1.3rem)}
+.family-name{max-width:22%;overflow:hidden;text-overflow:ellipsis;font-size:clamp(1.2rem,4vh,2.8rem);font-weight:800}
 .family-color-blue{color:#2563eb}.family-color-green{color:#15803d}.family-color-pink{color:#db2777}.family-color-purple{color:#7e22ce}.family-color-orange{color:#c2410c}.family-color-teal{color:#0f766e}.family-color-yellow{color:#a16207}.family-color-red{color:#b91c1c}
 .family-circles{flex:1;min-width:0}
 .family-day{display:grid;grid-template-columns:repeat(5,minmax(3px,1fr));gap:1px;position:relative;width:clamp(18px,3vw,36px);aspect-ratio:1;border:1px solid var(--line);border-radius:50%;padding:3px}
-.family-day i{display:block;border-radius:50%;background:var(--line)}
-.family-day i.filled{background:var(--accent)}
+.family-day i{display:block;align-self:center;justify-self:center;width:clamp(3px,.38vw,7px);aspect-ratio:1;background:var(--line);clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 94%,50% 71%,21% 94%,32% 57%,2% 35%,39% 35%)}
+.family-day i.filled{background:#e0a900}
 .family-day small{position:absolute;right:-3px;top:-5px;color:#e0a900;font-size:clamp(.45rem,.8vw,.7rem)}
 .family-total{font-size:clamp(.65rem,1.1vw,.95rem);white-space:nowrap}
-.family-today{display:flex;align-items:center;gap:clamp(3px,.5vw,8px);padding-left:20%;flex-wrap:wrap}.prayer-mark{border:1px solid var(--line);border-radius:99px;padding:2px 5px;font-size:clamp(.52rem,.8vw,.75rem);white-space:nowrap;color:var(--muted)}.prayer-mark.on-time{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}.prayer-mark.qaza{background:var(--panel);border-style:dashed;color:var(--text)}.prayer-mark.pending{background:var(--bg);color:var(--muted)}.today-stars,.today-scores{font-size:clamp(.58rem,.85vw,.8rem);white-space:nowrap;color:var(--muted)}
+.family-today{display:flex;align-items:center;justify-content:space-between;gap:clamp(3px,.5vw,8px);padding-left:0;flex-wrap:wrap}.prayer-mark{display:flex;align-items:center;justify-content:center;width:clamp(34px,4.3vh,58px);height:clamp(34px,4.3vh,58px);border:2px solid var(--line);border-radius:50%;font-size:clamp(.55rem,1.3vh,1rem);font-weight:700;white-space:nowrap;color:var(--muted)}.prayer-mark.on-time{background:#168157;color:#fff;border-color:#168157}.prayer-mark.qaza{background:#e4a11b;color:#332200;border-color:#e4a11b}.prayer-mark.pending{background:transparent;color:var(--muted)}.today-stars,.today-scores{font-size:clamp(.58rem,.85vw,.8rem);white-space:nowrap;color:var(--muted)}
 .slide.image-text{padding:1.2vh 1vw;align-items:center;justify-content:center}
 .it-image{width:38%;height:100%;min-height:0;object-fit:contain}
 .it-content{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;gap:1vh;overflow:hidden}
@@ -228,3 +228,32 @@ html,body{width:100%;height:100%;min-height:100%;overflow:hidden}
   .next{padding:3px 10px}
   .foot .ticker{margin-bottom:2px;padding:2px 0}
 }
+:root .family-week{display:grid;grid-template-rows:repeat(4,minmax(0,1fr));gap:1vh;align-content:stretch;justify-content:stretch}
+:root .family-card{min-height:0;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto 1fr auto;column-gap:1vw;align-items:center;padding:1.1vh 1.2vw;border:2px solid var(--line);border-radius:1.5vh;background:var(--bg)}
+:root .family-name{grid-column:1/-1;max-width:100%;font-size:clamp(1.1rem,4vh,4.6rem);line-height:1.05;font-weight:850}
+:root .family-prayers{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(3px,.7vw,14px);align-items:center}
+:root .prayer-mark{width:clamp(35px,7vh,100px);height:clamp(35px,7vh,100px);justify-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.1em;border:3px solid var(--line);border-radius:50%;font-size:clamp(.58rem,1.5vh,1.6rem);line-height:1;color:var(--muted)}
+:root .prayer-mark .prayer-star{font-size:1.35em;line-height:.9}
+:root .prayer-mark .prayer-label{font-size:.62em}
+:root .prayer-mark.on-time{background:#168157;color:#fff;border-color:#168157}
+:root .prayer-mark.qaza{background:#e4a11b;color:#332200;border-color:#e4a11b}
+:root .prayer-mark.pending{background:transparent;color:var(--muted)}
+:root .family-child-week{grid-column:1;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.5vw;align-items:end}
+:root .week-day{display:flex;flex-direction:column;align-items:center;gap:.2vh;color:var(--muted)}
+:root .week-day i{width:clamp(5px,.8vw,12px);aspect-ratio:1;background:var(--line);clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 94%,50% 71%,21% 94%,32% 57%,2% 35%,39% 35%)}
+:root .week-day i.filled{background:#e0a900}
+:root .week-day small{font-size:clamp(.55rem,1.3vh,1.3rem);font-weight:700}
+:root .family-earned{grid-column:2;display:flex;gap:.12em;color:#e0a900;font-size:clamp(.75rem,2.4vh,2.5rem)}
+:root .today-scores{grid-column:1/-1;text-align:right;font-size:clamp(.55rem,1.3vh,1.25rem)}
+:root .family-page-label{text-align:center;color:var(--muted);font-size:clamp(.6rem,1.2vh,1rem)}
+:root .family-week{grid-template-rows:repeat(var(--family-count,4),minmax(0,1fr));gap:1vh}
+:root .family-card{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto auto auto;row-gap:.6vh;padding:.8vh 1vw}
+:root .family-name{font-size:clamp(1.1rem,4vh,5rem);line-height:1.02}
+:root .prayer-mark{width:clamp(36px,7vh,104px);height:clamp(36px,7vh,104px);font-size:clamp(.8rem,2vh,1.8rem)}
+:root .prayer-mark .prayer-label{font-size:clamp(.62rem,1.45vh,1.35rem)}
+:root .family-child-week{min-height:0}
+:root .week-day i{width:clamp(8px,1.05vh,18px);height:clamp(8px,1.05vh,18px);border-radius:50%;clip-path:none}
+:root .family-earned{grid-column:2;align-self:center;display:grid;grid-template-columns:repeat(5,auto);gap:.06em;font-size:clamp(1rem,2.5vh,2.8rem)}
+:root .family-earned .earned-label{grid-column:1/-1;font-size:.35em;color:var(--muted);text-align:right}
+:root .family-earned .earned{color:#e0a900}
+:root .family-earned .unearned{color:var(--line)}

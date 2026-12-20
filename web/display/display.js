@@ -342,7 +342,7 @@
     panel.hidden = !list.length;
     slides = list.map(function (s) {
       var node = el('div', 'slide');
-      if (s.type === 'family') { node.classList.add('family-stars'); renderFamilyStars(node); }
+      if (s.type === 'family') { node.classList.add('family-stars'); renderFamilyStarsV2(node); }
       else if (s.type === 'weather') { node.classList.add('weather'); renderWeather(node); }
       else if (s.type === 'image') {
         node.classList.add('img');
@@ -422,6 +422,47 @@
     node.appendChild(week);
   }
 
+  var familyPage = 0;
+  function renderFamilyStarsV2(node) {
+    node.textContent = '';
+    node.appendChild(el('div', 's-title', 'Family prayers this week'));
+    var children = familySummary.children || [], pages = Math.max(1, Math.ceil(children.length / 4));
+    familyPage %= pages;
+    var list = el('div', 'family-week'), visible = children.slice(familyPage * 4, familyPage * 4 + 4);
+    list.style.setProperty('--family-count', visible.length || 1);
+    visible.forEach(function (child) {
+      var card = el('article', 'family-card');
+      card.appendChild(el('h2', 'family-name family-color-' + child.colour, child.name));
+      var today = el('div', 'family-prayers');
+      ['Fajr','Zuhr','Asr','Maghrib','Isha'].forEach(function (label, i) {
+        var status = (child.today || [])[i] || 'pending';
+        var mark = el('div', 'prayer-mark ' + (status === 'on-time' ? 'on-time' : status === 'qaza' ? 'qaza' : 'pending'));
+        mark.appendChild(el('span', 'prayer-star', '★'));
+        mark.appendChild(el('b', 'prayer-label', label));
+        mark.setAttribute('aria-label', label + ': ' + (status === 'on-time' ? 'on time' : status === 'qaza' ? 'qaza' : 'not prayed yet'));
+        today.appendChild(mark);
+      });
+      card.appendChild(today);
+      var days = el('div', 'family-child-week');
+      ['M','T','W','T','F','S','S'].forEach(function (letter, i) {
+        var day = el('div', 'week-day'), count = (child.stars || [])[i] || 0;
+        day.appendChild(el('i', count > 0 ? 'filled' : ''));
+        day.appendChild(el('small', '', letter));
+        if (child.extra && child.extra[i]) day.classList.add('extra');
+        days.appendChild(day);
+      });
+      card.appendChild(days);
+      var earned = Math.min(5, Number(child.todayStars) || 0), stars = el('div', 'family-earned');
+      stars.appendChild(el('span', 'earned-label', 'Today’s stars'));
+      for (var s = 0; s < 5; s++) stars.appendChild(el('span', s < earned ? 'earned' : 'unearned', s < earned ? '★' : '☆'));
+      stars.setAttribute('aria-label', earned + ' stars earned today');
+      card.appendChild(stars);
+      if (child.scoreToday != null && child.scoreWeek != null) card.appendChild(el('div', 'today-scores', Math.round(child.scoreToday) + ' / 100 today · ' + Math.round(child.scoreWeek) + ' / 100 this week'));
+      list.appendChild(card);
+    });
+    node.appendChild(list);
+    if (pages > 1) node.appendChild(el('div', 'family-page-label', 'Page ' + (familyPage + 1) + ' of ' + pages));
+  }
   function loadFamilySummary(force) {
     if (!familyKey || cfg.site.mode === 'masjid') return;
     if (!familyLoading && (force || !familyAt || Date.now() - familyAt >= 60 * 1000)) {
@@ -617,6 +658,7 @@
   });
   setInterval(function () { reloadConfig(); }, 60000);
   setInterval(loadFamilySummary, 60000);
+  setInterval(function () { if (!familySummary || !familySummary.children || familySummary.children.length <= 4) return; familyPage++; var node = document.querySelector('.slide.family-stars.on'); if (node) renderFamilyStarsV2(node); }, 12000);
   if ('wakeLock' in navigator) {
     var wl = function () { navigator.wakeLock.request('screen').catch(function () { }); };
     wl(); document.addEventListener('visibilitychange', wl);
