@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -237,8 +238,10 @@ func TestFamilyScoringAndRange(t *testing.T) {
 		logs["2026-01-01"]["c|"+p] = familyLog{Fard: "on-time"}
 	}
 	logs["2026-01-01"]["c|asr"] = familyLog{Fard: "qaza"}
-	for _, p := range []string{"fajr", "zuhr", "maghrib", "isha"} {
-		logs["2026-01-01"]["c|sunnah-"+p] = familyLog{Sunnah: true}
+	// Asr 4 before is optional and not scored, so it must not change the result.
+	logs["2026-01-01"]["c|sunnah-asr"] = familyLog{Sunnah: true}
+	for _, key := range familySunnahScored {
+		logs["2026-01-01"]["c|"+key] = familyLog{Sunnah: true}
 	}
 	logs["2026-01-01"]["c|nafl-tahajjud"] = familyLog{Nafl: 3, MutationID: "one"}
 	score := scoreFamilyDay(logs, "c", "2026-01-01", w)
@@ -717,5 +720,328 @@ func TestOfflineTrackMutationIsAcceptedOnceAndPINLocks(t *testing.T) {
 	}
 	if !s.childPinLocked("family456:child456") {
 		t.Fatal("five wrong PINs did not trigger a child lockout")
+	}
+}
+
+// ---------- screen access, persistent sessions, prayer state and child privacy ----------
+
+func familyRequest(h http.Handler, method, path, body, remote string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "http://localhost:8080"+path, strings.NewReader(body))
+	req.Header.Set("X-Salah-Screen", "1")
+	req.Header.Set("Origin", "http://localhost:8080")
+	if remote != "" {
+		req.RemoteAddr = remote
+	}
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestFamilyScreenLoopbackLANAndMasjid(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.setSiteConfig("masjid", []byte(`{"site":{"mode":"masjid"}}`))
+	h := s.handler()
+	mk := func(id, site string, every bool) {
+		f := familyRecord{ID: id, SiteID: site, ShowHome: true, ShowEveryScreen: every, Children: []familyChild{{ID: id + "c", Name: "Ari Example", Colour: "blue"}}, Logs: map[string]map[string]familyLog{}}
+		if err := s.familyStore.Create(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("homefamily", mainSite, false)
+	mk("masjidfamily", "masjid", true)
+	const loopback, lan = "127.0.0.1:5000", "192.168.1.50:5000"
+	if got := familyRequest(h, "GET", "/api/family/screen?site=main", "", loopback); got.Code != http.StatusOK {
+		t.Fatalf("loopback was refused the summary: %d", got.Code)
+	}
+	if got := familyRequest(h, "GET", "/api/family/screen?site=main", "", lan); got.Code != http.StatusNoContent {
+		t.Fatalf("LAN address got the summary without a key: %d", got.Code)
+	}
+	req := httptest.NewRequest("GET", "http://localhost:8080/api/family/screen?site=main", nil)
+	req.RemoteAddr = loopback
+	req.Header.Set("X-Forwarded-For", "192.168.1.50")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("a proxied request counted as the server machine: %d", rec.Code)
+	}
+	f, _ := s.familyStore.Get("homefamily")
+	f.ShowEveryScreen = true
+	if err := s.familyStore.Save(f); err != nil {
+		t.Fatal(err)
+	}
+	if got := familyRequest(h, "GET", "/api/family/screen?site=main", "", lan); got.Code != http.StatusOK {
+		t.Fatalf("Show on every screen did not serve a LAN address: %d", got.Code)
+	}
+	for _, remote := range []string{loopback, lan} {
+		if got := familyRequest(h, "GET", "/api/family/screen?site=masjid", "", remote); got.Code != http.StatusNotFound {
+			t.Fatalf("masjid mode served children to %s: %d", remote, got.Code)
+		}
+	}
+	f.ShowHome = false
+	if err := s.familyStore.Save(f); err != nil {
+		t.Fatal(err)
+	}
+	if got := familyRequest(h, "GET", "/api/family/screen?site=main", "", loopback); got.Code != http.StatusNoContent {
+		t.Fatalf("summary served while Show children is off: %d", got.Code)
+	}
+}
+
+func TestChildCookieIsPersistentAndSliding(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	salt := randomHex(16)
+	hash, err := s.familyPasswordHash("123456", decodeHex(salt), pbkdfIter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := familyRecord{ID: "persistfamily", SiteID: mainSite, Code: "persist1", Children: []familyChild{{ID: "persistchild", Name: "Mina", Colour: "teal", Salt: salt, Hash: hex.EncodeToString(hash), Iter: pbkdfIter}}, Logs: map[string]map[string]familyLog{}}
+	if err := s.familyStore.Create(f); err != nil {
+		t.Fatal(err)
+	}
+	h := s.handler()
+	login := familyRequest(h, "POST", "/api/track/login", `{"code":"persist1","name":"Mina","pin":"123456"}`, "")
+	if login.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", login.Code, login.Body.String())
+	}
+	var cookie *http.Cookie
+	for _, c := range login.Result().Cookies() {
+		if c.Name == "salah_child" {
+			cookie = c
+		}
+	}
+	if cookie == nil || cookie.MaxAge != int(365*24*time.Hour/time.Second) {
+		t.Fatalf("child cookie is not persistent for 365 days: %+v", cookie)
+	}
+	sess, ok := s.familySessions.Session(hashSessionToken(cookie.Value))
+	if !ok || time.Until(sess.Expires) < 364*24*time.Hour {
+		t.Fatalf("child session does not last 365 days: %+v", sess)
+	}
+	sess.Expires = time.Now().Add(48 * time.Hour)
+	if err := s.familySessions.SaveSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	me := familyRequest(h, "GET", "/api/track/me", "", "", &http.Cookie{Name: "salah_child", Value: cookie.Value})
+	if me.Code != http.StatusOK {
+		t.Fatalf("signed in child was refused: %d", me.Code)
+	}
+	renewed, _ := s.familySessions.Session(hashSessionToken(cookie.Value))
+	if time.Until(renewed.Expires) < 364*24*time.Hour {
+		t.Fatalf("use did not renew the session: %v", renewed.Expires)
+	}
+	var again *http.Cookie
+	for _, c := range me.Result().Cookies() {
+		if c.Name == "salah_child" {
+			again = c
+		}
+	}
+	if again == nil || again.MaxAge != int(365*24*time.Hour/time.Second) {
+		t.Fatalf("use did not renew the cookie: %+v", again)
+	}
+	// A parent action ends the session.
+	if err := s.familySessions.DeleteSessions(f.ID, "persistchild"); err != nil {
+		t.Fatal(err)
+	}
+	if got := familyRequest(h, "GET", "/api/track/me", "", "", &http.Cookie{Name: "salah_child", Value: cookie.Value}); got.Code != http.StatusUnauthorized {
+		t.Fatalf("session survived a parent sign out: %d", got.Code)
+	}
+}
+
+func TestFamilyPrayerStateBeforeDuringAfter(t *testing.T) {
+	start := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	end := start.Add(3 * time.Hour)
+	for name, tc := range map[string]struct {
+		at   time.Time
+		want string
+	}{
+		"one minute before the start": {start.Add(-time.Minute), prayerNotStarted},
+		"at the start":                {start, prayerOpen},
+		"during":                      {start.Add(time.Hour), prayerOpen},
+		"at the end":                  {end, prayerOpen},
+		"after the end":               {end.Add(time.Second), prayerEnded},
+	} {
+		if got := familyPrayerState(tc.at, start, end); got != tc.want {
+			t.Errorf("%s: got %s want %s", name, got, tc.want)
+		}
+	}
+	if got := familyPrayerState(time.Now(), time.Time{}, time.Time{}); got != prayerOpen {
+		t.Errorf("unknown times must not block logging: %s", got)
+	}
+	if s, e := parsePrayerWindow("2026-12-20T15:00:00Z", "2026-12-20T12:00:00Z"); !s.IsZero() || !e.IsZero() {
+		t.Errorf("an end before the start must be ignored")
+	}
+}
+
+func TestChildLogsLateOnTimeAndRefusesFuturePrayer(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := familyRecord{ID: "lateFamily1", SiteID: mainSite, Code: "late1234", Children: []familyChild{{ID: "latechild", Name: "Noor", Colour: "pink"}}, Logs: map[string]map[string]familyLog{}}
+	if err := s.familyStore.Create(f); err != nil {
+		t.Fatal(err)
+	}
+	token := "late-token"
+	if err := s.familySessions.SaveSession(familySession{TokenHash: hashSessionToken(token), FamilyID: f.ID, ChildID: "latechild", Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	h := s.handler()
+	cookie := &http.Cookie{Name: "salah_child", Value: token}
+	now := time.Now()
+	date := now.In(s.familySiteLocation(mainSite)).Format("2006-01-02")
+	send := func(prayer, value, id string, start, end time.Time) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"date":%q,"prayer":%q,"value":%q,"mutationId":%q,"loggedAt":%q,"prayerStart":%q,"prayerEnd":%q}`, date, prayer, value, id, now.Format(time.RFC3339), start.Format(time.RFC3339), end.Format(time.RFC3339))
+		return familyRequest(h, "POST", "/api/track/log", body, "", cookie)
+	}
+	if got := send("isha", "on-time", "future", now.Add(time.Hour), now.Add(3*time.Hour)); got.Code != http.StatusBadRequest {
+		t.Fatalf("a prayer that has not started was accepted: %d", got.Code)
+	}
+	if got := send("fajr", "on-time", "during", now.Add(-time.Hour), now.Add(time.Hour)); got.Code != http.StatusOK {
+		t.Fatalf("on time during the prayer was refused: %d %s", got.Code, got.Body.String())
+	}
+	if got := send("zuhr", "on-time", "late", now.Add(-4*time.Hour), now.Add(-time.Hour)); got.Code != http.StatusOK {
+		t.Fatalf("late on time was refused: %d %s", got.Code, got.Body.String())
+	}
+	if got := send("asr", "qaza", "qaza", now.Add(-4*time.Hour), now.Add(-time.Hour)); got.Code != http.StatusOK {
+		t.Fatalf("qaza was refused: %d", got.Code)
+	}
+	stored, _ := s.familyStore.Get(f.ID)
+	day := stored.Logs[date]
+	if l := day["latechild|fajr"]; l.Fard != "on-time" || l.LoggedLate {
+		t.Errorf("on time during the prayer was changed: %+v", l)
+	}
+	if l := day["latechild|zuhr"]; l.Fard != "on-time" || !l.LoggedLate {
+		t.Errorf("late on time must stay on time and be marked logged later: %+v", l)
+	}
+	if l := day["latechild|asr"]; l.Fard != "qaza" || l.LoggedLate {
+		t.Errorf("qaza entry wrong: %+v", l)
+	}
+	// Witr and the new Nafl counters are accepted; unknown ones are not.
+	for _, c := range []struct{ prayer, value string }{{"sunnah-witr", "done"}, {"sunnah-zuhr-after", "done"}, {"nafl-awwabin", "2"}, {"nafl-ishraq", "1"}} {
+		body := fmt.Sprintf(`{"date":%q,"prayer":%q,"value":%q,"mutationId":"m-%s","loggedAt":%q}`, date, c.prayer, c.value, c.prayer, now.Format(time.RFC3339))
+		if got := familyRequest(h, "POST", "/api/track/log", body, "", cookie); got.Code != http.StatusOK {
+			t.Errorf("%s was refused: %d", c.prayer, got.Code)
+		}
+	}
+	if got := familyRequest(h, "POST", "/api/track/log", fmt.Sprintf(`{"date":%q,"prayer":"nafl-bogus","value":"1","mutationId":"x","loggedAt":%q}`, date, now.Format(time.RFC3339)), "", cookie); got.Code != http.StatusBadRequest {
+		t.Errorf("unknown nafl key accepted: %d", got.Code)
+	}
+}
+
+func avatarUpload(t *testing.T, h http.Handler, cookie *http.Cookie, data []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	part, _ := mw.CreateFormFile("file", "me.png")
+	part.Write(data)
+	mw.Close()
+	req := httptest.NewRequest("POST", "http://localhost:8080/api/track/avatar", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-Salah-Screen", "1")
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestChildCannotReachAnotherChildsDataOrPicture(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	date := time.Now().Format("2006-01-02")
+	f := familyRecord{ID: "privfamily1", SiteID: mainSite, Code: "priv1234", ShowHome: true, ShowPhotos: true,
+		Children: []familyChild{{ID: "childa", Name: "Aya", Colour: "blue"}, {ID: "childb", Name: "Bilal", Colour: "green"}},
+		Logs:     map[string]map[string]familyLog{date: {"childa|fajr": {Fard: "on-time"}, "childb|zuhr": {Fard: "qaza"}}}}
+	other := familyRecord{ID: "privfamily2", SiteID: mainSite, Code: "priv5678", Children: []familyChild{{ID: "childc", Name: "Cara", Colour: "red"}}, Logs: map[string]map[string]familyLog{}}
+	for _, rec := range []familyRecord{f, other} {
+		if err := s.familyStore.Create(rec); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.familyStore.Save(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cookies := map[string]*http.Cookie{}
+	for _, c := range []struct{ fam, child, token string }{{"privfamily1", "childa", "tok-a"}, {"privfamily1", "childb", "tok-b"}, {"privfamily2", "childc", "tok-c"}} {
+		if err := s.familySessions.SaveSession(familySession{TokenHash: hashSessionToken(c.token), FamilyID: c.fam, ChildID: c.child, Expires: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		cookies[c.child] = &http.Cookie{Name: "salah_child", Value: c.token}
+	}
+	h := s.handler()
+	if got := avatarUpload(t, h, cookies["childa"], makePNG(t, 64, 64)); got.Code != http.StatusOK {
+		t.Fatalf("picture upload failed: %d %s", got.Code, got.Body.String())
+	}
+	if got := avatarUpload(t, h, cookies["childa"], []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)); got.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("an SVG picture was accepted: %d", got.Code)
+	}
+	if got := avatarUpload(t, h, cookies["childa"], makeFakePNGHeader(10000, 10000)); got.Code != http.StatusBadRequest {
+		t.Fatalf("an oversized picture was accepted: %d", got.Code)
+	}
+	own := familyRequest(h, "GET", "/api/track/avatar", "", "", cookies["childa"])
+	if own.Code != http.StatusOK || own.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("child could not read own picture: %d %s", own.Code, own.Header().Get("Content-Type"))
+	}
+	// There is no way to name another child: the id in the query is ignored.
+	for _, name := range []string{"childb", "childc"} {
+		if got := familyRequest(h, "GET", "/api/track/avatar?child=childa&family=privfamily1", "", "", cookies[name]); got.Code != http.StatusNotFound {
+			t.Fatalf("%s reached another child's picture: %d", name, got.Code)
+		}
+	}
+	if got := familyRequest(h, "GET", "/api/track/avatar", "", ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("picture served without signing in: %d", got.Code)
+	}
+	if got := familyRequest(h, "GET", "/api/admin/family/children/childa/avatar?site=main", "", "", cookies["childa"]); got.Code != http.StatusUnauthorized {
+		t.Fatalf("child cookie reached the parent picture route: %d", got.Code)
+	}
+	logs := familyRequest(h, "GET", "/api/track/logs?child=childa", "", "", cookies["childb"])
+	var seen struct {
+		Logs map[string]map[string]familyLog `json:"logs"`
+	}
+	if err := json.Unmarshal(logs.Body.Bytes(), &seen); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := seen.Logs[date]["fajr"]; ok {
+		t.Fatal("child B can read child A's log")
+	}
+	if _, ok := seen.Logs[date]["zuhr"]; !ok {
+		t.Fatal("child B cannot read their own log")
+	}
+	prof := familyRequest(h, "PUT", "/api/track/profile", `{"displayName":"Bilal B","age":9,"birthdate":"2017-03-04"}`, "", cookies["childb"])
+	if prof.Code != http.StatusOK {
+		t.Fatalf("profile save failed: %d %s", prof.Code, prof.Body.String())
+	}
+	stored, _ := s.familyStore.Get("privfamily1")
+	if stored.Children[0].DisplayName != "" || stored.Children[1].DisplayName != "Bilal B" || stored.Children[1].Age != 9 {
+		t.Fatalf("profile went to the wrong child: %+v", stored.Children)
+	}
+	if got := familyRequest(h, "PUT", "/api/track/profile", `{"age":500}`, "", cookies["childb"]); got.Code != http.StatusBadRequest {
+		t.Fatalf("bad age accepted: %d", got.Code)
+	}
+	// The home screen only gets the picture when the parent allows it.
+	screen := familyRequest(h, "GET", "/api/family/screen?site=main", "", "127.0.0.1:1")
+	if screen.Code != http.StatusOK || !strings.Contains(screen.Body.String(), `"photo"`) {
+		t.Fatalf("screen summary missing the allowed photo: %d %s", screen.Code, screen.Body.String())
+	}
+	if got := familyRequest(h, "GET", "/api/family/screen/photo?site=main&i=0", "", "127.0.0.1:1"); got.Code != http.StatusOK {
+		t.Fatalf("screen photo refused: %d", got.Code)
+	}
+	if got := familyRequest(h, "GET", "/api/family/screen/photo?site=main&i=0", "", "192.168.1.9:1"); got.Code != http.StatusNoContent {
+		t.Fatalf("screen photo served to a LAN address: %d", got.Code)
+	}
+	stored.ShowPhotos = false
+	if err := s.familyStore.Save(stored); err != nil {
+		t.Fatal(err)
+	}
+	if got := familyRequest(h, "GET", "/api/family/screen/photo?site=main&i=0", "", "127.0.0.1:1"); got.Code != http.StatusNotFound {
+		t.Fatalf("screen photo served while pictures are off: %d", got.Code)
 	}
 }

@@ -1,4 +1,94 @@
-:root{font:16px/1.45 system-ui,sans-serif;color:#17352d;background:#eef5f0}*{box-sizing:border-box}body{margin:0;min-width:320px;padding-bottom:env(safe-area-inset-bottom)}header{position:sticky;top:0;background:#123c32;color:#fff;min-height:54px;padding:6px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}header a{color:#fff}header button,button{font:inherit;min-height:48px;border:0;border-radius:12px;padding:10px 16px;background:#16795f;color:white}main{width:min(680px,100%);margin:12px auto;padding:0 12px}.card{background:white;border-radius:18px;padding:20px;box-shadow:0 4px 20px #153b3014;margin:12px 0}h1{font-size:clamp(1.5rem,6vw,2.2rem);margin:0 0 8px}label{display:block;margin:14px 0;font-weight:650}input{width:100%;min-height:48px;font:inherit;font-size:16px;border:1px solid #afc3b8;border-radius:10px;padding:10px;margin-top:4px}form button{width:100%}.prayer{padding:14px 0;border-top:1px solid #dfebe3}.prayer h2{margin:0 0 10px;font-size:1.15rem}.choices{display:flex;gap:8px;flex-wrap:wrap}.choices button{flex:1;min-width:95px;background:#e2eee7;color:#194b3c}.choices button[aria-pressed=true]{background:#16795f;color:#fff}.encourage{color:#39725b}.progress{font-size:1.2rem;font-weight:700;color:#17684f}.stars{font-size:1.35rem;color:#a9771a}.hide{display:none}@media(min-width:600px){main{margin-top:28px}}
-:root{font:16px/1.45 system-ui,sans-serif;color:#17352d;background:#eef5f0}*{box-sizing:border-box}body{margin:0;min-width:320px;padding-bottom:env(safe-area-inset-bottom)}header{position:sticky;top:0;background:#123c32;color:#fff;min-height:54px;padding:6px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}header a{color:#fff}header button,button{font:inherit;min-height:48px;border:0;border-radius:12px;padding:10px 16px;background:#16795f;color:white}main{width:min(680px,100%);margin:12px auto;padding:0 12px}.card{background:white;border-radius:18px;padding:20px;box-shadow:0 4px 20px #153b3014;margin:12px 0}h1{font-size:clamp(1.5rem,6vw,2.2rem);margin:0 0 8px}label{display:block;margin:14px 0;font-weight:650}input{width:100%;min-height:48px;font:inherit;font-size:16px;border:1px solid #afc3b8;border-radius:10px;padding:10px;margin-top:4px}form button{width:100%}.prayer{padding:14px 0;border-top:1px solid #dfebe3}.prayer h2{margin:0 0 10px;font-size:1.15rem}.choices{display:flex;gap:8px;flex-wrap:wrap}.choices button{flex:1;min-width:95px;background:#e2eee7;color:#194b3c}.choices button[aria-pressed=true]{background:#16795f;color:#fff}.encourage{color:#39725b}.progress{font-size:1.2rem;font-weight:700;color:#17684f}.stars{font-size:1.35rem;color:#a9771a}.hide{display:none}@media(min-width:600px){main{margin-top:28px}}
-/* Future prayers are visible but unavailable until their start time. */
-.choices button.not-yet{background:#e9ecea;color:#68756f;cursor:not-allowed;opacity:.8}.not-yet-note{margin:8px 0 0;color:#66756d;font-size:.9rem}
+:root{font:16px/1.45 system-ui,sans-serif;color:#17352d;background:#eef5f0}
+*{box-sizing:border-box}
+body{margin:0;min-width:320px;padding-bottom:env(safe-area-inset-bottom)}
+[hidden]{display:none!important}
+
+/* Header and menu */
+header{position:sticky;top:0;z-index:5;background:#123c32;color:#fff;min-height:54px;padding:6px 14px;display:flex;align-items:center;gap:12px}
+header .title{font-weight:700;flex:1}
+.menu-btn{width:48px;min-height:48px;padding:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:5px;background:transparent}
+.menu-btn span{display:block;width:24px;height:3px;border-radius:2px;background:#fff}
+#menu{position:absolute;top:100%;left:8px;width:min(260px,calc(100vw - 16px));background:#fff;color:#17352d;border-radius:14px;box-shadow:0 8px 28px #0000003a;padding:6px;display:flex;flex-direction:column;gap:2px}
+#menu button{width:100%;text-align:left;background:transparent;color:#17352d;border-radius:10px}
+#menu button[aria-current=page]{background:#e2eee7;font-weight:700}
+#menu button:hover,#menu button:focus-visible{background:#eef5f0}
+
+button{font:inherit;min-height:48px;border:0;border-radius:12px;padding:10px 16px;background:#16795f;color:#fff}
+button:disabled{cursor:not-allowed}
+main{width:min(680px,100%);margin:12px auto;padding:0 12px}
+.card{background:#fff;border-radius:18px;padding:20px;box-shadow:0 4px 20px #153b3014;margin:12px 0}
+h1{font-size:clamp(1.5rem,6vw,2.2rem);margin:0 0 8px}
+h2{margin:0 0 10px;font-size:1.15rem}
+label{display:block;margin:14px 0;font-weight:650}
+input{width:100%;min-height:48px;font:inherit;font-size:16px;border:1px solid #afc3b8;border-radius:10px;padding:10px;margin-top:4px}
+form button{width:100%}
+#error,.status{color:#a02a2a;min-height:1.4em}
+.status.ok{color:#17684f}
+
+/* Today */
+.hero{display:flex;gap:14px;align-items:flex-start}
+.hero-text{flex:1;min-width:0}
+.hero h1{overflow-wrap:anywhere}
+.avatar{width:64px;height:64px;border-radius:50%;object-fit:cover;flex:none;background:#e2eee7}
+.avatar.big{width:120px;height:120px}
+.avatar.initial{display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.8rem;color:#fff;background:#16795f}
+.avatar.big.initial{font-size:3rem}
+.encourage{color:#39725b}
+.progress{font-size:1.2rem;font-weight:700;color:#17684f}
+.stars{font-size:1.2rem;color:#a9771a;overflow-wrap:anywhere}
+.prayer{padding:14px 0;border-top:1px solid #dfebe3}
+.prayer:first-of-type{border-top:0}
+.prayer h2 small{font-weight:400;color:#66756d;font-size:.85rem;margin-left:6px}
+.choices{display:flex;gap:8px;flex-wrap:wrap}
+.choices button{flex:1;min-width:95px;background:#e2eee7;color:#194b3c}
+.choices button[aria-pressed=true]{background:#16795f;color:#fff}
+.choices button.not-yet{background:#e9ecea;color:#68756f;opacity:.8}
+.note{margin:8px 0 0;color:#66756d;font-size:.9rem}
+.late-flag{color:#8a5a00}
+.sunnah-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.sunnah-row button{flex:1;min-width:130px;min-height:44px;padding:8px 12px;background:#f3f7f4;color:#194b3c;border:1px solid #c9dbd0;font-size:.95rem}
+.sunnah-row button[aria-pressed=true]{background:#d8efe3;border-color:#16795f;font-weight:700}
+.sunnah-row button[aria-pressed=true]::before{content:"\2713\00a0"}
+.sunnah-row button:disabled{opacity:.55}
+.nafl-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #dfebe3}
+.nafl-row:first-of-type{border-top:0}
+.nafl-row .label{flex:1;font-weight:650}
+.nafl-row button{width:48px;min-width:48px;padding:0;background:#e2eee7;color:#194b3c;font-size:1.4rem}
+.nafl-row .count{min-width:2ch;text-align:center;font-size:1.2rem;font-weight:700}
+.help{background:#fff8e5;color:#5d4600;border-radius:12px;padding:10px 14px;margin:12px 0;font-size:.95rem}
+
+/* My prayers */
+.card.tight{padding:14px 10px}
+.range{display:flex;gap:8px;margin:8px 0}
+.range button{flex:1;background:#e2eee7;color:#194b3c}
+.range button[aria-pressed=true]{background:#16795f;color:#fff}
+.totals{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.totals div{background:#f3f7f4;border-radius:12px;padding:8px;text-align:center}
+.totals b{display:block;font-size:1.3rem}
+.totals span{font-size:.8rem;color:#52665d}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.8rem;color:#52665d;margin:8px 0}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+table.att{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.8rem}
+table.att th{font-weight:700;color:#52665d;padding:4px 0;border-bottom:2px solid #dfebe3}
+table.att td{padding:5px 0;text-align:center;border-bottom:1px solid #eef3ef}
+table.att th:first-child,table.att td:first-child{width:78px;text-align:left}
+table.att th.n,table.att td.n{width:34px}
+table.att th.f,table.att td.f{width:29px}
+table.att tr.today td:first-child{font-weight:700}
+.dot{display:inline-block;position:relative;width:18px;height:18px;border-radius:50%;vertical-align:middle}
+.dot.ontime{background:#16a34a}
+.dot.qaza{background:#d99a1f}
+.dot.missed{background:#c5cdc9}
+.dot.none{border:2px dashed #c5cdc9}
+.dot.late::after{content:"";position:absolute;right:-3px;top:-3px;width:8px;height:8px;border-radius:50%;background:#17352d;border:1.5px solid #fff}
+.legend .dot{width:14px;height:14px}
+
+/* Profile */
+.profile-pic{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.profile-pic .actions{display:flex;flex-direction:column;gap:8px;flex:1;min-width:150px}
+.file-btn{display:block;text-align:center;background:#16795f;color:#fff;border-radius:12px;padding:12px 16px;margin:0;font-weight:400;cursor:pointer}
+.file-btn input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.ghost{background:#e2eee7;color:#194b3c}
+
+@media(min-width:600px){main{margin-top:28px}}
+.file-btn{position:relative}

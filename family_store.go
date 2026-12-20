@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,9 @@ type FamilyStore interface {
 	List() ([]familyRecord, error)
 	SignupEnabled() bool
 	SetSignupEnabled(bool) error
+	SaveAvatar(familyID, childID string, data []byte) error
+	LoadAvatar(familyID, childID string) ([]byte, error)
+	DeleteAvatar(familyID, childID string) error
 }
 
 // FamilySessionStore isolates family authentication sessions for a hosted store.
@@ -58,6 +62,8 @@ type familyRecord struct {
 	MustChangePassword bool                            `json:"mustChangePassword,omitempty"`
 	ShowScore          bool                            `json:"showScore"`
 	ShowHome           bool                            `json:"showHome"`
+	ShowEveryScreen    bool                            `json:"showEveryScreen,omitempty"`
+	ShowPhotos         bool                            `json:"showPhotos,omitempty"`
 	ScreenKeyHash      string                          `json:"screenKeyHash,omitempty"`
 	Weights            familyWeights                   `json:"weights"`
 	Children           []familyChild                   `json:"children"`
@@ -70,6 +76,12 @@ type familyChild struct {
 	Salt   string `json:"salt"`
 	Hash   string `json:"hash"`
 	Iter   int    `json:"iter"`
+	// Optional profile. DisplayName, Age and Birthdate are only shown to the family.
+	DisplayName string `json:"displayName,omitempty"`
+	Age         int    `json:"age,omitempty"`
+	Birthdate   string `json:"birthdate,omitempty"`
+	// Avatar is a version tag for the stored picture, empty when there is none.
+	Avatar string `json:"avatar,omitempty"`
 }
 type familyLog struct {
 	Fard        string    `json:"fard,omitempty"`
@@ -78,6 +90,8 @@ type familyLog struct {
 	MutationID  string    `json:"mutationId,omitempty"`
 	MutationIDs []string  `json:"mutationIds,omitempty"`
 	LoggedAt    time.Time `json:"loggedAt,omitempty"`
+	// LoggedLate marks an On time entry that was recorded after the prayer time ended.
+	LoggedLate bool `json:"loggedLate,omitempty"`
 }
 type familySession struct {
 	TokenHash string    `json:"tokenHash"`
@@ -285,6 +299,55 @@ func (s *jsonFamilyStore) Delete(id string) error {
 	m.Lock()
 	defer m.Unlock()
 	return os.RemoveAll(filepath.Join(s.root, id))
+}
+
+var safeStoreID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+func (s *jsonFamilyStore) avatarPath(familyID, childID string) (string, error) {
+	if !safeStoreID.MatchString(familyID) || !safeStoreID.MatchString(childID) {
+		return "", errors.New("bad id")
+	}
+	return filepath.Join(s.root, familyID, "avatar-"+childID+".img"), nil
+}
+func (s *jsonFamilyStore) SaveAvatar(familyID, childID string, data []byte) error {
+	p, e := s.avatarPath(familyID, childID)
+	if e != nil {
+		return e
+	}
+	m := s.lock(familyID)
+	m.Lock()
+	defer m.Unlock()
+	if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {
+		return e
+	}
+	return writeFileAtomic(p, data, 0600)
+}
+func (s *jsonFamilyStore) LoadAvatar(familyID, childID string) ([]byte, error) {
+	p, e := s.avatarPath(familyID, childID)
+	if e != nil {
+		return nil, e
+	}
+	m := s.lock(familyID)
+	m.Lock()
+	defer m.Unlock()
+	b, e := os.ReadFile(p)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, errFamilyNotFound
+	}
+	return b, e
+}
+func (s *jsonFamilyStore) DeleteAvatar(familyID, childID string) error {
+	p, e := s.avatarPath(familyID, childID)
+	if e != nil {
+		return e
+	}
+	m := s.lock(familyID)
+	m.Lock()
+	defer m.Unlock()
+	if e := os.Remove(p); e != nil && !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	return nil
 }
 func (s *jsonFamilyStore) sessionPath() string {
 	return filepath.Join(s.dataDir, "family-sessions.json")

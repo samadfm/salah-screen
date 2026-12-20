@@ -9,13 +9,22 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+)
+
+const (
+	// A child stays signed in until Sign out, a parent action, or this long without use.
+	childSessionTTL  = 365 * 24 * time.Hour
+	parentSessionTTL = 30 * 24 * time.Hour
+	avatarMaxBytes   = 1 << 20
 )
 
 func validChildColour(value string) bool {
@@ -167,6 +176,10 @@ func (s *server) registerFamilyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/family/children/{id}/signout", adminFamily(true, s.handleFamilySignoutChildren))
 	mux.HandleFunc("DELETE /api/admin/family/children/{id}", adminFamily(true, s.handleFamilyRemoveChild))
 	mux.HandleFunc("POST /api/admin/family/code", adminFamily(true, s.handleFamilyRotateCode))
+	mux.HandleFunc("PUT /api/admin/family/children/{id}/profile", adminFamily(true, s.handleFamilyChildProfile))
+	mux.HandleFunc("GET /api/admin/family/children/{id}/avatar", adminFamily(false, s.handleFamilyChildAvatarGet))
+	mux.HandleFunc("POST /api/admin/family/children/{id}/avatar", adminFamily(true, s.handleFamilyChildAvatarPut))
+	mux.HandleFunc("DELETE /api/admin/family/children/{id}/avatar", adminFamily(true, s.handleFamilyChildAvatarDelete))
 	// The legacy account API is hidden behind an explicit main-admin switch.
 	mux.HandleFunc("GET /api/family/signup", func(w http.ResponseWriter, r *http.Request) {
 		if !s.separateFamilyAccountsEnabled() {
@@ -205,7 +218,12 @@ func (s *server) registerFamilyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/track/logs", s.requireChild(s.handleTrackLogs))
 	mux.HandleFunc("GET /api/track/score", s.requireChild(s.handleTrackScore))
 	mux.HandleFunc("POST /api/track/log", s.requireChild(s.handleTrackLog))
+	mux.HandleFunc("PUT /api/track/profile", s.requireChild(s.handleTrackProfile))
+	mux.HandleFunc("GET /api/track/avatar", s.requireChild(s.handleTrackAvatarGet))
+	mux.HandleFunc("POST /api/track/avatar", s.requireChild(s.handleTrackAvatarPut))
+	mux.HandleFunc("DELETE /api/track/avatar", s.requireChild(s.handleTrackAvatarDelete))
 	mux.HandleFunc("GET /api/family/screen", s.handleFamilyScreen)
+	mux.HandleFunc("GET /api/family/screen/photo", s.handleFamilyScreenPhoto)
 }
 
 func (s *server) requireSeparateFamilyAccounts(h http.HandlerFunc) http.HandlerFunc {
@@ -318,10 +336,16 @@ func (s *server) requestFamilySession(w http.ResponseWriter, r *http.Request, co
 		return familySession{}, false
 	}
 	if child {
-		x.Expires = time.Now().Add(30 * 24 * time.Hour)
-		if s.familySessions.SaveSession(x) == nil {
-			http.SetCookie(w, &http.Cookie{Name: cookie, Value: c.Value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.isSecureRequest(r), MaxAge: int((30 * 24 * time.Hour).Seconds())})
+		// Sliding expiry: every use renews the session and the cookie for another 365 days.
+		// The session file is only rewritten when the stored expiry is more than an hour old.
+		renewed := time.Now().Add(childSessionTTL)
+		if x.Expires.Before(renewed.Add(-time.Hour)) {
+			x.Expires = renewed
+			if s.familySessions.SaveSession(x) != nil {
+				return x, true
+			}
 		}
+		http.SetCookie(w, &http.Cookie{Name: cookie, Value: c.Value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.isSecureRequest(r), MaxAge: int(childSessionTTL.Seconds())})
 	}
 	return x, true
 }
@@ -548,15 +572,15 @@ func (s *server) setFamilyCookie(w http.ResponseWriter, r *http.Request, f famil
 		return e
 	}
 	token := hex.EncodeToString(b[:])
-	sess := familySession{TokenHash: hashSessionToken(token), FamilyID: f.ID, ChildID: child, Expires: time.Now().Add(30 * 24 * time.Hour)}
+	ttl, name := parentSessionTTL, "salah_parent"
+	if child != "" {
+		ttl, name = childSessionTTL, "salah_child"
+	}
+	sess := familySession{TokenHash: hashSessionToken(token), FamilyID: f.ID, ChildID: child, Expires: time.Now().Add(ttl)}
 	if e := s.familySessions.SaveSession(sess); e != nil {
 		return e
 	}
-	name := "salah_parent"
-	if child != "" {
-		name = "salah_child"
-	}
-	http.SetCookie(w, &http.Cookie{Name: name, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.isSecureRequest(r), MaxAge: int((30 * 24 * time.Hour).Seconds())})
+	http.SetCookie(w, &http.Cookie{Name: name, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.isSecureRequest(r), MaxAge: int(ttl.Seconds())})
 	return nil
 }
 func (s *server) handleFamilyLogout(w http.ResponseWriter, r *http.Request) {
@@ -574,11 +598,11 @@ func publicFamily(f familyRecord) any {
 	if weights.FardOnTime == 0 && weights.FardQaza == 0 && weights.Sunnah == 0 && weights.Nafl == 0 {
 		weights = defaultFamilyWeights()
 	}
-	children := make([]map[string]string, 0, len(f.Children))
+	children := make([]map[string]any, 0, len(f.Children))
 	for _, c := range f.Children {
-		children = append(children, map[string]string{"id": c.ID, "name": c.Name, "colour": c.Colour})
+		children = append(children, map[string]any{"id": c.ID, "name": c.Name, "colour": c.Colour, "displayName": c.DisplayName, "age": c.Age, "birthdate": c.Birthdate, "avatar": c.Avatar})
 	}
-	return map[string]any{"code": f.Code, "email": f.Email, "showScore": f.ShowScore, "showHome": f.ShowHome, "weights": weights, "children": children, "mustChangePassword": f.MustChangePassword}
+	return map[string]any{"code": f.Code, "siteId": f.SiteID, "email": f.Email, "showScore": f.ShowScore, "showHome": f.ShowHome, "showEveryScreen": f.ShowEveryScreen, "showPhotos": f.ShowPhotos, "hasScreenKey": f.ScreenKeyHash != "", "weights": weights, "children": children, "mustChangePassword": f.MustChangePassword}
 }
 func (s *server) handleFamilyMe(w http.ResponseWriter, r *http.Request) {
 	f, e := s.familyStore.Get(familyFrom(r).FamilyID)
@@ -592,10 +616,13 @@ func (s *server) handleFamilyMe(w http.ResponseWriter, r *http.Request) {
 }
 func (s *server) handleFamilySettings(w http.ResponseWriter, r *http.Request) {
 	var q struct {
-		ShowScore    bool           `json:"showScore"`
-		ShowHome     bool           `json:"showHome"`
-		NewScreenKey bool           `json:"newScreenKey"`
-		Weights      *familyWeights `json:"weights"`
+		ShowScore       bool           `json:"showScore"`
+		ShowHome        bool           `json:"showHome"`
+		ShowEveryScreen *bool          `json:"showEveryScreen"`
+		ShowPhotos      *bool          `json:"showPhotos"`
+		NewScreenKey    bool           `json:"newScreenKey"`
+		RevokeScreenKey bool           `json:"revokeScreenKey"`
+		Weights         *familyWeights `json:"weights"`
 	}
 	if !decodeFamily(r, w, &q) {
 		httpError(w, 400, "bad request")
@@ -617,10 +644,17 @@ func (s *server) handleFamilySettings(w http.ResponseWriter, r *http.Request) {
 		f.ShowHome = q.ShowHome
 		if !q.ShowHome {
 			f.ScreenKeyHash = ""
+			f.ShowEveryScreen = false
 		}
-		if q.ShowHome && f.ScreenKeyHash == "" {
-			q.NewScreenKey = true
-		}
+	}
+	if q.ShowEveryScreen != nil {
+		f.ShowEveryScreen = *q.ShowEveryScreen && f.ShowHome
+	}
+	if q.ShowPhotos != nil {
+		f.ShowPhotos = *q.ShowPhotos
+	}
+	if q.RevokeScreenKey {
+		f.ScreenKeyHash = ""
 	}
 	var response = map[string]any{"ok": true}
 	if q.NewScreenKey && q.ShowHome {
@@ -707,13 +741,53 @@ func (s *server) handleFamilyLog(w http.ResponseWriter, r *http.Request) {
 func validFamilyPrayer(prayer, value string) bool {
 	if strings.HasPrefix(prayer, "nafl-") {
 		n, e := strconv.Atoi(value)
-		return e == nil && n >= 0 && n <= 99 && (prayer == "nafl-tahajjud" || prayer == "nafl-duha" || prayer == "nafl-other")
+		return e == nil && n >= 0 && n <= 99 && slices.Contains(familyNaflKeys[:], prayer)
 	}
 	if strings.HasPrefix(prayer, "sunnah-") {
-		return map[string]bool{"sunnah-fajr": true, "sunnah-zuhr": true, "sunnah-asr": true, "sunnah-maghrib": true, "sunnah-isha": true}[prayer] && (value == "done" || value == "not-done")
+		return slices.Contains(familySunnahKeys[:], prayer) && (value == "done" || value == "not-done")
 	}
 	return map[string]bool{"fajr": true, "zuhr": true, "asr": true, "maghrib": true, "isha": true}[prayer] && (value == "on-time" || value == "qaza" || value == "missed")
 }
+
+const (
+	prayerNotStarted = "not-started"
+	prayerOpen       = "open"
+	prayerEnded      = "ended"
+)
+
+// parsePrayerWindow reads the start and end of a prayer time sent by the phone.
+// A missing, unreadable or impossible value is returned as a zero time.
+func parsePrayerWindow(start, end string) (time.Time, time.Time) {
+	s, se := time.Parse(time.RFC3339, start)
+	e, ee := time.Parse(time.RFC3339, end)
+	if se != nil {
+		s = time.Time{}
+	}
+	if ee != nil {
+		e = time.Time{}
+	}
+	if !s.IsZero() && !e.IsZero() && !e.After(s) {
+		return time.Time{}, time.Time{}
+	}
+	return s, e
+}
+
+// familyPrayerState says where a moment falls against one prayer time: before it
+// starts, while it is open, or after it has ended. Unknown bounds never block.
+func familyPrayerState(at, start, end time.Time) string {
+	if !start.IsZero() && at.Before(start) {
+		return prayerNotStarted
+	}
+	if !end.IsZero() && at.After(end) {
+		return prayerEnded
+	}
+	return prayerOpen
+}
+
+func isFamilyFard(prayer string) bool {
+	return !strings.HasPrefix(prayer, "sunnah-") && !strings.HasPrefix(prayer, "nafl-")
+}
+
 func saveFamilyLog(f *familyRecord, childID, date, prayer, value, mutationID string, at time.Time, prayerStart, prayerEnd string) {
 	if f.Logs == nil {
 		f.Logs = map[string]map[string]familyLog{}
@@ -730,12 +804,11 @@ func saveFamilyLog(f *familyRecord, childID, date, prayer, value, mutationID str
 	if mutationID != "" {
 		entry.MutationIDs = append(entry.MutationIDs, mutationID)
 	}
+	// On time is an honour system choice. It is kept even when the prayer time has
+	// already ended; the entry is only marked as logged later so a parent can see it.
 	if value == "on-time" {
-		end, e := time.Parse(time.RFC3339, prayerEnd)
-		start, se := time.Parse(time.RFC3339, prayerStart)
-		if e != nil || at.After(end.Add(15*time.Minute)) || (se == nil && at.Before(start)) {
-			value = "qaza"
-		}
+		start, end := parsePrayerWindow(prayerStart, prayerEnd)
+		entry.LoggedLate = familyPrayerState(at, start, end) == prayerEnded
 	}
 	switch {
 	case strings.HasPrefix(prayer, "sunnah-"):
@@ -840,6 +913,7 @@ func (s *server) handleFamilyRemoveChild(w http.ResponseWriter, r *http.Request)
 		f.Logs[d] = logs
 	}
 	_ = s.familySessions.DeleteSessions(f.ID, id)
+	_ = s.familyStore.DeleteAvatar(f.ID, id)
 	if s.familyStore.Save(f) != nil {
 		httpError(w, 500, "could not save family")
 		return
@@ -904,7 +978,7 @@ func (s *server) handleFamilyExport(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		children = append(children, map[string]any{"name": child.Name, "colour": child.Colour, "logs": logs})
+		children = append(children, map[string]any{"name": child.Name, "displayName": child.DisplayName, "age": child.Age, "birthdate": child.Birthdate, "colour": child.Colour, "logs": logs})
 	}
 	writeJSON(w, map[string]any{"email": f.Email, "site": f.SiteID, "familyCode": f.Code, "settings": map[string]any{"showScore": f.ShowScore, "showHome": f.ShowHome, "weights": f.Weights}, "children": children})
 }
@@ -1283,7 +1357,7 @@ func (s *server) handleChildMe(w http.ResponseWriter, r *http.Request) {
 	}
 	date := time.Now().In(s.familySiteLocation(f.SiteID)).Format("2006-01-02")
 	daily := scoreFamilyDay(f.Logs, c.ID, date, f.Weights)
-	out := map[string]any{"id": c.ID, "name": c.Name, "colour": c.Colour, "showScore": f.ShowScore, "prayersToday": daily.OnTime + daily.Qaza, "streak": familyStreak(f.Logs, c.ID, date)}
+	out := map[string]any{"id": c.ID, "name": c.Name, "colour": c.Colour, "displayName": c.DisplayName, "age": c.Age, "birthdate": c.Birthdate, "avatar": c.Avatar, "showScore": f.ShowScore, "prayersToday": daily.OnTime + daily.Qaza, "streak": familyStreak(f.Logs, c.ID, date)}
 	if f.ShowScore {
 		out["score"] = daily.Total
 	}
@@ -1396,6 +1470,13 @@ func (s *server) handleTrackLog(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, "bad log time")
 		return
 	}
+	if isFamilyFard(q.Prayer) {
+		start, end := parsePrayerWindow(q.PrayerStart, q.PrayerEnd)
+		if familyPrayerState(at, start, end) == prayerNotStarted {
+			httpError(w, 400, "this prayer time has not started yet")
+			return
+		}
+	}
 	for _, day := range f.Logs {
 		for _, l := range day {
 			if l.MutationID == q.MutationID {
@@ -1418,56 +1499,89 @@ func (s *server) handleTrackLog(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
-func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
+
+// isDirectLoopback is true only for a request that reached this server over the
+// loopback interface itself. A request that a reverse proxy forwarded carries a
+// forwarding header, so it never counts as the server machine.
+func isDirectLoopback(r *http.Request) bool {
+	if !isLoopbackRemote(r.RemoteAddr) {
+		return false
+	}
+	for _, h := range []string{"X-Forwarded-For", "X-Real-IP", "Forwarded"} {
+		if r.Header.Get(h) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// familyForScreen decides who may read the children summary of a home site.
+// Access comes from the secret key link, from the server machine itself when
+// Show children on the home screen is on, or from any request for the site
+// when Show on every screen is also on. Masjid sites never qualify.
+// When it returns false it has already written the 404.
+func (s *server) familyForScreen(w http.ResponseWriter, r *http.Request) (*familyRecord, string, bool) {
 	site, key := r.URL.Query().Get("site"), r.URL.Query().Get("key")
 	w.Header().Set("Cache-Control", "no-store")
-	notFound := func() {
+	notFound := func() (*familyRecord, string, bool) {
 		if key != "" {
 			s.recordFamilyScreenFailure(clientIP(r))
 		}
 		http.NotFound(w, r)
+		return nil, "", false
 	}
-	ip := clientIP(r)
-	if s.familyScreenRateLimited(ip) {
-		notFound()
-		return
+	if key != "" && s.familyScreenRateLimited(clientIP(r)) {
+		return notFound()
 	}
 	if site == "" {
 		site = mainSite
 	}
-	s.mu.RLock()
-	var raw []byte
-	if d := s.sites[site]; d != nil {
-		raw = append([]byte(nil), d.cfg...)
-	}
-	s.mu.RUnlock()
-	var cfg struct {
-		Site struct {
-			Mode string `json:"mode"`
-		} `json:"site"`
-	}
-	if json.Unmarshal(raw, &cfg) != nil || (cfg.Site.Mode != "" && cfg.Site.Mode != "home") || key == "" {
-		notFound()
-		return
+	if !s.siteExists(site) || s.siteMode(site) != "home" {
+		return notFound()
 	}
 	families, err := s.familyStore.List()
 	if err != nil {
-		notFound()
-		return
+		return notFound()
 	}
 	var found *familyRecord
-	provided := hashSessionToken(key)
-	for i := range families {
-		match := subtle.ConstantTimeCompare([]byte(families[i].ScreenKeyHash), []byte(provided))
-		if match == 1 && families[i].ShowHome && families[i].SiteID == site {
-			found = &families[i]
+	if key != "" {
+		provided := hashSessionToken(key)
+		for i := range families {
+			match := subtle.ConstantTimeCompare([]byte(families[i].ScreenKeyHash), []byte(provided))
+			if match == 1 && families[i].ShowHome && families[i].SiteID == site {
+				found = &families[i]
+			}
 		}
 	}
 	if found == nil {
-		notFound()
+		direct := isDirectLoopback(r)
+		for i := range families {
+			f := &families[i]
+			if f.SiteID == site && f.Email == "" && f.ShowHome && (f.ShowEveryScreen || direct) {
+				found = f
+				break
+			}
+		}
+	}
+	if found == nil {
+		if key == "" {
+			// A plain screen asking without a key: say there is nothing to show, without an error.
+			w.WriteHeader(http.StatusNoContent)
+			return nil, "", false
+		}
+		return notFound()
+	}
+	if key != "" {
+		s.clearFamilyScreenFailures(clientIP(r))
+	}
+	return found, site, true
+}
+
+func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
+	found, site, ok := s.familyForScreen(w, r)
+	if !ok {
 		return
 	}
-	s.clearFamilyScreenFailures(ip)
 	loc := s.familySiteLocation(site)
 	now := time.Now().In(loc)
 	wday := (int(now.Weekday()) + 6) % 7
@@ -1475,6 +1589,7 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 	type screenChild struct {
 		Name       string   `json:"name"`
 		Colour     string   `json:"colour"`
+		Photo      string   `json:"photo,omitempty"`
 		Stars      []int    `json:"stars"`
 		Extra      []bool   `json:"extra"`
 		Total      int      `json:"total"`
@@ -1485,12 +1600,18 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 	}
 	children := make([]screenChild, 0, len(found.Children))
 	for _, child := range found.Children {
-		name := strings.TrimSpace(child.Name)
+		name := strings.TrimSpace(child.DisplayName)
+		if name == "" {
+			name = strings.TrimSpace(child.Name)
+		}
 		if fields := strings.Fields(name); len(fields) > 0 {
 			name = fields[0]
 		}
 		today := now.Format("2006-01-02")
 		row := screenChild{Name: name, Colour: child.Colour, Stars: make([]int, 7), Extra: make([]bool, 7), Today: make([]string, 5)}
+		if found.ShowPhotos && child.Avatar != "" {
+			row.Photo = child.Avatar
+		}
 		for i, prayer := range familyFardPrayers {
 			status := found.Logs[today][child.ID+"|"+prayer].Fard
 			if status != "on-time" && status != "qaza" {
@@ -1539,4 +1660,218 @@ func (s *server) handleFamilyScreen(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(body)
+}
+
+// handleFamilyScreenPhoto serves a child's picture to the home screen panel,
+// only when the parent allows pictures and the request may read the summary.
+func (s *server) handleFamilyScreenPhoto(w http.ResponseWriter, r *http.Request) {
+	found, _, ok := s.familyForScreen(w, r)
+	if !ok {
+		return
+	}
+	i, err := strconv.Atoi(r.URL.Query().Get("i"))
+	if !found.ShowPhotos || err != nil || i < 0 || i >= len(found.Children) || found.Children[i].Avatar == "" {
+		http.NotFound(w, r)
+		return
+	}
+	s.writeAvatar(w, r, found.ID, found.Children[i].ID)
+}
+
+// ---------- child profile and picture ----------
+
+type familyProfileInput struct {
+	DisplayName string `json:"displayName"`
+	Age         int    `json:"age"`
+	Birthdate   string `json:"birthdate"`
+}
+
+// applyFamilyProfile validates and stores the optional profile fields. It returns
+// an error message for the user, or an empty string.
+func (s *server) applyFamilyProfile(c *familyChild, q familyProfileInput) string {
+	name := strings.TrimSpace(q.DisplayName)
+	if name != "" && !s.familyNameRE.MatchString(name) {
+		return "check the display name"
+	}
+	if q.Age < 0 || q.Age > 120 {
+		return "age must be between 0 and 120"
+	}
+	birth := strings.TrimSpace(q.Birthdate)
+	if birth != "" {
+		d, e := time.Parse("2006-01-02", birth)
+		if e != nil || d.Year() < 1900 || d.After(time.Now().AddDate(0, 0, 1)) {
+			return "check the date of birth"
+		}
+	}
+	c.DisplayName, c.Age, c.Birthdate = name, q.Age, birth
+	return ""
+}
+
+func familyChildProfileJSON(c familyChild) map[string]any {
+	return map[string]any{"ok": true, "id": c.ID, "name": c.Name, "displayName": c.DisplayName, "age": c.Age, "birthdate": c.Birthdate, "avatar": c.Avatar}
+}
+
+func (s *server) updateChildProfile(w http.ResponseWriter, r *http.Request, familyID, childID string) {
+	var q familyProfileInput
+	if !decodeFamily(r, w, &q) {
+		httpError(w, 400, "bad request")
+		return
+	}
+	f, e := s.familyStore.Get(familyID)
+	if e != nil {
+		httpError(w, 404, "family not found")
+		return
+	}
+	for i := range f.Children {
+		if f.Children[i].ID != childID {
+			continue
+		}
+		if msg := s.applyFamilyProfile(&f.Children[i], q); msg != "" {
+			httpError(w, 400, msg)
+			return
+		}
+		if s.familyStore.Save(f) != nil {
+			httpError(w, 500, "could not save profile")
+			return
+		}
+		writeJSON(w, familyChildProfileJSON(f.Children[i]))
+		return
+	}
+	httpError(w, 404, "child not found")
+}
+
+// readAvatarUpload applies the same checks as the media upload: real image type
+// sniffed from the bytes (PNG, JPG or WEBP only), a size limit and sane dimensions.
+func readAvatarUpload(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, avatarMaxBytes+4096)
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "choose a PNG, JPG or WEBP picture up to 1 MB")
+		return nil, false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, avatarMaxBytes+1))
+	if err != nil || len(data) > avatarMaxBytes {
+		httpError(w, http.StatusRequestEntityTooLarge, "picture is larger than 1 MB")
+		return nil, false
+	}
+	mime := sniffMedia(data)
+	if mime != "image/png" && mime != "image/jpeg" && mime != "image/webp" {
+		httpError(w, http.StatusUnsupportedMediaType, "only PNG, JPG and WEBP pictures are allowed")
+		return nil, false
+	}
+	width, height, err := imageDimensions(mime, data)
+	if err != nil || width <= 0 || height <= 0 || width > maxImageDim || height > maxImageDim {
+		httpError(w, http.StatusBadRequest, "picture must be a valid image up to 4096 x 4096 pixels")
+		return nil, false
+	}
+	return data, true
+}
+
+func (s *server) writeAvatar(w http.ResponseWriter, r *http.Request, familyID, childID string) {
+	data, err := s.familyStore.LoadAvatar(familyID, childID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	mime := sniffMedia(data)
+	if mime != "image/png" && mime != "image/jpeg" && mime != "image/webp" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Write(data)
+}
+
+func (s *server) storeChildAvatar(w http.ResponseWriter, r *http.Request, familyID, childID string) {
+	data, ok := readAvatarUpload(w, r)
+	if !ok {
+		return
+	}
+	f, e := s.familyStore.Get(familyID)
+	if e != nil {
+		httpError(w, 404, "family not found")
+		return
+	}
+	for i := range f.Children {
+		if f.Children[i].ID != childID {
+			continue
+		}
+		if s.familyStore.SaveAvatar(familyID, childID, data) != nil {
+			httpError(w, 500, "could not save picture")
+			return
+		}
+		f.Children[i].Avatar = randomHex(6)
+		if s.familyStore.Save(f) != nil {
+			httpError(w, 500, "could not save picture")
+			return
+		}
+		writeJSON(w, familyChildProfileJSON(f.Children[i]))
+		return
+	}
+	httpError(w, 404, "child not found")
+}
+
+func (s *server) removeChildAvatar(w http.ResponseWriter, familyID, childID string) {
+	f, e := s.familyStore.Get(familyID)
+	if e != nil {
+		httpError(w, 404, "family not found")
+		return
+	}
+	for i := range f.Children {
+		if f.Children[i].ID != childID {
+			continue
+		}
+		_ = s.familyStore.DeleteAvatar(familyID, childID)
+		f.Children[i].Avatar = ""
+		if s.familyStore.Save(f) != nil {
+			httpError(w, 500, "could not remove picture")
+			return
+		}
+		writeJSON(w, familyChildProfileJSON(f.Children[i]))
+		return
+	}
+	httpError(w, 404, "child not found")
+}
+
+// Child routes only ever act on the signed in child. There is no child id in the URL.
+func (s *server) handleTrackProfile(w http.ResponseWriter, r *http.Request) {
+	x := familyFrom(r)
+	s.updateChildProfile(w, r, x.FamilyID, x.ChildID)
+}
+func (s *server) handleTrackAvatarGet(w http.ResponseWriter, r *http.Request) {
+	_, c, e := s.childFamily(r)
+	if e != nil || c.Avatar == "" {
+		http.NotFound(w, r)
+		return
+	}
+	s.writeAvatar(w, r, familyFrom(r).FamilyID, c.ID)
+}
+func (s *server) handleTrackAvatarPut(w http.ResponseWriter, r *http.Request) {
+	x := familyFrom(r)
+	s.storeChildAvatar(w, r, x.FamilyID, x.ChildID)
+}
+func (s *server) handleTrackAvatarDelete(w http.ResponseWriter, r *http.Request) {
+	x := familyFrom(r)
+	s.removeChildAvatar(w, x.FamilyID, x.ChildID)
+}
+
+// Parent routes name the child in the URL, but only children of the parent's own family.
+func (s *server) handleFamilyChildProfile(w http.ResponseWriter, r *http.Request) {
+	s.updateChildProfile(w, r, familyFrom(r).FamilyID, r.PathValue("id"))
+}
+func (s *server) handleFamilyChildAvatarGet(w http.ResponseWriter, r *http.Request) {
+	f, e := s.familyStore.Get(familyFrom(r).FamilyID)
+	if e != nil || !familyHasChild(f, r.PathValue("id")) {
+		http.NotFound(w, r)
+		return
+	}
+	s.writeAvatar(w, r, f.ID, r.PathValue("id"))
+}
+func (s *server) handleFamilyChildAvatarPut(w http.ResponseWriter, r *http.Request) {
+	s.storeChildAvatar(w, r, familyFrom(r).FamilyID, r.PathValue("id"))
+}
+func (s *server) handleFamilyChildAvatarDelete(w http.ResponseWriter, r *http.Request) {
+	s.removeChildAvatar(w, familyFrom(r).FamilyID, r.PathValue("id"))
 }

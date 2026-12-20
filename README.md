@@ -126,7 +126,7 @@ Screens work out the prayer times themselves and keep the last settings, so they
 
 ### Home install
 
-The person who installed Salah Screen is the parent. Sign in to `/admin/`, choose the home site, then open **Family**. Add each child with their first name and a colour. Salah Screen makes a six digit PIN; write it down and show it to that child once. Share the family code and child login link shown on the page. Open the link on the child's phone or tablet and choose **Add to Home screen**. The child signs in with the family code, first name and PIN.
+The person who installed Salah Screen is the parent. Sign in to `/admin/`, choose the home site, then open **Family**. Add each child with their first name and a colour. Salah Screen makes a six digit PIN; write it down and show it to that child once. Share the family code and child login link shown on the page. Open the link on the child's phone or tablet and choose **Add to Home screen**. The child signs in with the family code, first name and PIN and stays signed in for 365 days of use. The Family page also shows a QR code for the child link and a Print instructions button (one card per child, never the PIN). The child app has a menu with Today, My prayers (attendance view), My profile (picture, display name, age) and Sign out, plus Sunnah items, Witr and Nafl counters.
 
 Use **Prayer tracker** to see today's prayers or review a day, week, month or custom date range. You can correct a child's entry from the history. In Family, you can reset a PIN, sign out a child's devices, or remove a child. To show the children on the home display, enable that setting and open the private TV link on the display.
 
@@ -140,9 +140,9 @@ Open `/track/?site=<site-id>` for the child tracker. On Android, use **Add to Ho
 
 Family information stays in the server's `data/families` folder. Children are represented by a first name or nickname, an avatar colour and a PIN hash. The tracker does not request location, load weather services, send email, use analytics or contact third party services. Keep the family code and child PINs private.
 
-On a home screen, a parent can turn on **Show children on the home screen** and make a TV link in the admin console. The link contains a random secret key, shown once. The key is stored as a hash, and replacing the link or turning the setting off immediately invalidates the old one. The screen shows only first names, avatar colours and this week's prayer stars. Family details never appear in masjid mode.
+On a home screen, a parent can turn on **Show children on the home screen**. The panel then appears on the display of the computer that runs Salah Screen, with no new link. **Show on every screen in this home** (off by default) shows it to any request for that home site, so anyone on the home Wi-Fi who opens the display link will see the children's first names and stars. **Copy link for one other screen** makes a secret link for one more screen; the key is stored as a hash, shown once, and **Stop old links** invalidates it. Pictures only appear if **Show profile pictures on the home screen** is on. The display picks up changes within 60 seconds. Family details never appear in masjid mode.
 
-Prayer times are calculated on each phone. The server uses the phone's prayer end time when deciding whether an offline entry counts as on time, but still rejects a recorded time more than five minutes in the future or older than 36 hours. Parents can correct entries for any date from **Prayer tracker** in the admin console.
+Prayer times are calculated on each phone. A child can log any prayer that has started, today or yesterday. On time is kept even after the prayer time ended (honour system) and the entry is marked as logged later so a parent can see and correct it; prayers that have not started are refused. The server still rejects a recorded time more than five minutes in the future or older than 36 hours. Parents can correct entries for any date from **Prayer tracker** in the admin console.
 
 ## Automatic updates
 

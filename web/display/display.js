@@ -331,7 +331,7 @@
   function buildSlides(force) {
     var panel = $('panel'), p = M.zoneParts(new Date(), cfg.location.tz), d = cfg.display;
     var list = [];
-    if (cfg.site.mode !== 'masjid' && familyKey && familySummary && Array.isArray(familySummary.children) && familySummary.children.length) list.push({ type: 'family' });
+    if (cfg.site.mode !== 'masjid' && familySummary && Array.isArray(familySummary.children) && familySummary.children.length) list.push({ type: 'family' });
     if (d.showWeather) list.push({ type: 'weather' });
     if (d.showSlides && Array.isArray(cfg.slides)) cfg.slides.forEach(function (s) { if (slideActive(s, p)) list.push(s); });
     var sig = JSON.stringify(list);
@@ -432,7 +432,10 @@
     list.style.setProperty('--family-count', visible.length || 1);
     visible.forEach(function (child) {
       var card = el('article', 'family-card');
-      card.appendChild(el('h2', 'family-name family-color-' + child.colour, child.name));
+      var heading = el('h2', 'family-name family-color-' + child.colour);
+      if (child.photo) { var pic = el('img', 'family-photo'); pic.alt = ''; pic.src = '/api/family/screen/photo?site=' + encodeURIComponent(screenParams.get('site') || 'main') + '&i=' + familySummary.children.indexOf(child) + '&v=' + encodeURIComponent(child.photo) + (familyKey ? '&key=' + encodeURIComponent(familyKey) : ''); heading.appendChild(pic); }
+      heading.appendChild(document.createTextNode(child.name));
+      card.appendChild(heading);
       var today = el('div', 'family-prayers');
       ['Fajr','Zuhr','Asr','Maghrib','Isha'].forEach(function (label, i) {
         var status = (child.today || [])[i] || 'pending';
@@ -464,11 +467,11 @@
     if (pages > 1) node.appendChild(el('div', 'family-page-label', 'Page ' + (familyPage + 1) + ' of ' + pages));
   }
   function loadFamilySummary(force) {
-    if (!familyKey || cfg.site.mode === 'masjid') return;
-    if (!familyLoading && (force || !familyAt || Date.now() - familyAt >= 60 * 1000)) {
+    if (cfg.site.mode === 'masjid') return;
+    if (!familyLoading && (force || !familyAt || Date.now() - familyAt >= 50 * 1000)) {
       familyLoading = true;
-      var url = '/api/family/screen?site=' + encodeURIComponent(screenParams.get('site') || 'main') + '&key=' + encodeURIComponent(familyKey);
-      fetch(url, { cache: 'no-store', credentials: 'omit', headers: familyETag ? { 'If-None-Match': familyETag } : {} }).then(function (r) { if (r.status === 304) return null; if (!r.ok) { if (r.status === 404) { familySummary = null; try { localStorage.removeItem(familyCacheKey); } catch (_) {} buildSlides(true); } throw Error('unavailable'); } familyETag = r.headers.get('ETag') || ''; return r.json(); }).then(function (summary) {
+      var url = '/api/family/screen?site=' + encodeURIComponent(screenParams.get('site') || 'main') + (familyKey ? '&key=' + encodeURIComponent(familyKey) : '');
+      fetch(url, { cache: 'no-store', credentials: 'omit', headers: familyETag ? { 'If-None-Match': familyETag } : {} }).then(function (r) { if (r.status === 304) return null; if (r.status === 204) { if (familySummary) { familySummary = null; familyETag = ''; try { localStorage.removeItem(familyCacheKey); } catch (_) {} buildSlides(true); } familyAt = Date.now(); return null; } if (!r.ok) { if (r.status === 404) { familySummary = null; familyETag = ''; try { localStorage.removeItem(familyCacheKey); } catch (_) {} buildSlides(true); } throw Error('unavailable'); } familyETag = r.headers.get('ETag') || ''; return r.json(); }).then(function (summary) {
         familyAt = Date.now();
         if (!summary) return;
         familySummary = summary;

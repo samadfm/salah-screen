@@ -166,6 +166,21 @@ async function main() {
     familyDisplay.on('pageerror', error => displayFailures.push(error.message));
     await familyDisplay.goto(screenURL, { waitUntil: 'networkidle' });
     await familyDisplay.locator('.family-stars').waitFor({ state: 'visible', timeout: 30000 });
+    // The server machine (loopback) sees the panel without any key.
+    const keylessDisplay = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await keylessDisplay.goto(`${baseURL}/display/?site=main`, { waitUntil: 'networkidle' });
+    await keylessDisplay.locator('.family-stars').waitFor({ state: 'attached', timeout: 30000 });
+    await keylessDisplay.close();
+    // The admin Family section shows the child link, a QR code and 3 steps.
+    await admin.locator('#homeFamily .child-box svg.qr-code').waitFor({ state: 'attached' });
+    if (await admin.locator('#homeFamily .child-steps li').count() !== 3) throw new Error('Child box does not list 3 steps');
+    // Child menu and routes.
+    await childPage.locator('#menuBtn').click();
+    await childPage.locator('#menu [data-route="history"]').click();
+    await childPage.locator('#history table.att').waitFor({ state: 'visible' });
+    await childPage.goBack();
+    await childPage.locator('#today').waitFor({ state: 'visible' });
+    if (await childPage.locator('a[href*="family"]').count()) throw new Error('Child page still links to the family page');
     for (const width of [390, 1920]) {
       for (const [page, failures, filename] of [[familyPage, familyFailures, 'parent'], [childPage, childFailures, 'child'], [familyDisplay, displayFailures, 'display-family']]) {
         await page.setViewportSize({ width, height: width === 1920 ? 1080 : 844 });

@@ -32,3 +32,16 @@ input[type=checkbox]{width:auto;margin:0}input[type=color]{height:42px;padding:2
 @media(max-width:899px){.admin-layout{display:block;min-height:0}.mobile-section-nav{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line);font-weight:700}.mobile-section-nav button{display:grid;gap:4px;place-content:center;width:44px;height:44px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:10px}.mobile-section-nav button span{display:block;width:20px;height:2px;background:var(--text)}.admin-sidebar{position:relative}.tabs{display:none;position:absolute;top:0;left:0;right:0;z-index:7;padding:8px;background:var(--card);border-bottom:1px solid var(--line);box-shadow:0 8px 18px #0002}.tabs.menu-open{display:flex;position:static}.tabs button{border:1px solid var(--line)}.tabs button.on{border-color:var(--accent)}.admin-main{display:block}.admin-main>.card,.admin-main>.preview-toggle,.settings-column>.card{width:calc(100% - 16px);margin:10px 8px;padding:12px}.live{display:none}.live.preview-open{display:block}.preview-toggle{display:inline-block;margin:10px 8px}.admin-main>.sitebar{display:flex}.sitebar label{width:100%;flex-wrap:wrap}.sitebar select{width:100%;min-width:0}.sitebar .btn{margin-left:0}.grid2,.grid3{grid-template-columns:minmax(0,1fr)}.iq-row{grid-template-columns:minmax(0,1fr)}.iq-row b{margin-top:8px}.bar{flex-wrap:wrap}.actions{flex-wrap:wrap}.narrow{margin:20px 8px;width:calc(100% - 16px)}input,select,textarea{min-height:44px;font-size:16px}input[type=checkbox]{width:24px;height:24px;min-height:0;flex:none;padding:0;accent-color:var(--accent)}label.chk{min-height:44px}input[type=color]{height:44px}.adm-row select{width:100%}.savebar{justify-content:space-between}.savebar #saveMsg{min-width:0;overflow-wrap:anywhere}}
 @media(min-width:900px) and (max-width:1099px){.admin-main>.card,.settings-column>.card{max-width:none;margin:12px 16px}}
 @media(max-width:340px){.bar{padding:8px}.title{font-size:.95rem}.actions .btn{padding:7px 8px}.iq-row{gap:4px}}
+
+/* Family section */
+.child-box{background:#f3f7f4;border-radius:12px;padding:14px;margin:14px 0}
+.child-link{overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace;font-size:.9rem}
+.qr-box svg{width:180px;height:180px;display:block;margin:10px 0;border:1px solid #cfd9d3}
+.child-steps{padding-left:1.3em}
+.child-head{display:flex;gap:12px;align-items:center;margin-bottom:6px}
+.child-thumb{width:44px;height:44px;border-radius:50%;object-fit:cover;flex:none;background:#dfe8e2}
+.child-thumb.initial{display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;background:#16795f}
+.profile-edit{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.prayer-chip.late{outline:2px dashed #b8860b}
+.print-cards{display:none}
+@media print{body.printing>*:not(.print-cards){display:none!important}body.printing .print-cards{display:block}.print-card{border:2px solid #000;padding:16px;margin:0 0 16px;break-inside:avoid;color:#000;background:#fff}.print-card svg{width:200px;height:200px}.print-code{font-size:1.4rem;font-weight:700}}

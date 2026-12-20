@@ -26,6 +26,13 @@ type familyDayScore struct {
 
 var familyFardPrayers = [...]string{"fajr", "zuhr", "asr", "maghrib", "isha"}
 
+// Scored Sunnah items: Fajr 2 before, Zuhr 4 before, Zuhr 2 after, Maghrib 2 after,
+// Isha 2 after and Witr. Asr 4 before is optional and is not scored.
+// The old key sunnah-zuhr keeps its meaning (Zuhr 4 before).
+var familySunnahScored = [...]string{"sunnah-fajr", "sunnah-zuhr", "sunnah-zuhr-after", "sunnah-maghrib", "sunnah-isha", "sunnah-witr"}
+var familySunnahKeys = [...]string{"sunnah-fajr", "sunnah-zuhr", "sunnah-zuhr-after", "sunnah-asr", "sunnah-maghrib", "sunnah-isha", "sunnah-witr"}
+var familyNaflKeys = [...]string{"nafl-tahajjud", "nafl-ishraq", "nafl-duha", "nafl-awwabin", "nafl-other"}
+
 func defaultFamilyWeights() familyWeights {
 	return familyWeights{FardOnTime: 14, FardQaza: 7, Sunnah: 5, Nafl: 5}
 }
@@ -50,12 +57,15 @@ func scoreFamilyDay(logs map[string]map[string]familyLog, childID, date string, 
 			out.Missed++
 		}
 	}
-	for _, p := range []string{"fajr", "zuhr", "maghrib", "isha"} {
-		l := logs[date][childID+"|sunnah-"+p]
-		if l.Sunnah {
-			out.Sunnah += float64(weights.Sunnah)
+	// The Sunnah share of the score is 4 x the Sunnah weight (20 by default),
+	// spread evenly over the scored Sunnah items.
+	sunnahDone := 0
+	for _, k := range familySunnahScored {
+		if logs[date][childID+"|"+k].Sunnah {
+			sunnahDone++
 		}
 	}
+	out.Sunnah = float64(sunnahDone) * float64(4*weights.Sunnah) / float64(len(familySunnahScored))
 	for key, l := range logs[date] {
 		if strings.HasPrefix(key, childID+"|") && l.Nafl > 0 {
 			out.Nafl += float64(l.Nafl * weights.Nafl)

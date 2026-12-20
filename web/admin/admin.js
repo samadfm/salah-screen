@@ -108,56 +108,226 @@
   function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
   function btn(text, fn, ghost) { var b = el('button', text, ghost ? 'btn ghost' : 'btn'); b.type = 'button'; b.onclick = fn; return b; }
   function famApi(method, path, body) { return api(method, 'admin/family' + path + (path.indexOf('?') >= 0 ? '&' : '?') + 'site=' + encodeURIComponent(site), body); }
+  function copyText(text) {
+    var done = function () { msg('Copied.'); };
+    var fail = function () { msg('Could not copy. Select the link and copy it by hand.', true); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fail); else fail();
+  }
+  function childPageLink() { return location.origin + '/track/?site=' + encodeURIComponent(site); }
+  function childAvatarUrl(c) { return '../api/admin/family/children/' + encodeURIComponent(c.id) + '/avatar?site=' + encodeURIComponent(site) + '&v=' + encodeURIComponent(c.avatar); }
+  function childThumb(c) {
+    if (c.avatar) { var img = el('img', null, 'child-thumb'); img.src = childAvatarUrl(c); img.alt = ''; return img; }
+    return el('span', (c.displayName || c.name || '?').charAt(0).toUpperCase(), 'child-thumb initial');
+  }
+
+  // Box that tells the parent how a child opens the tracker: link, QR code and 3 steps.
+  function childAccessBox(f) {
+    var link = childPageLink(), box = el('div', null, 'child-box');
+    box.appendChild(el('h3', 'For your children'));
+    box.appendChild(el('p', "Open this on your child's phone or tablet:"));
+    box.appendChild(el('p', link, 'child-link'));
+    box.appendChild(btn('Copy link', function () { copyText(link); }, true));
+    var qr = el('div', null, 'qr-box');
+    try { qr.appendChild(M.qrSvg(link, 'QR code for ' + link)); } catch (e) { qr.appendChild(el('p', 'The QR code could not be made for this link.', 'help')); }
+    box.appendChild(qr);
+    var steps = el('ol', null, 'child-steps');
+    ['Enter the family code, your first name and your PIN.', 'Tap Add to Home screen.', 'Tap a prayer when you pray it.'].forEach(function (s) { steps.appendChild(el('li', s)); });
+    box.appendChild(steps);
+    box.appendChild(btn('Print instructions', function () { printChildCards(f, link); }, true));
+    return box;
+  }
+
+  // One card per child with the link, QR code, family code and name. The PIN is never printed.
+  function printChildCards(f, link) {
+    var old = $('printCards'); if (old) old.remove();
+    var wrap = el('section', null, 'print-cards'); wrap.id = 'printCards';
+    var kids = (f.children && f.children.length) ? f.children : [{ name: '' }];
+    kids.forEach(function (c) {
+      var card = el('article', null, 'print-card');
+      card.appendChild(el('h2', c.name ? 'Prayer tracker for ' + c.name : 'Prayer tracker'));
+      card.appendChild(el('p', "Open this on your phone or tablet:"));
+      card.appendChild(el('p', link, 'child-link'));
+      try { card.appendChild(M.qrSvg(link, 'QR code for ' + link)); } catch (e) { }
+      card.appendChild(el('p', 'Family code: ' + f.code, 'print-code'));
+      if (c.name) card.appendChild(el('p', 'Your name: ' + c.name));
+      var steps = el('ol');
+      ['Enter the family code, your first name and your PIN.', 'Tap Add to Home screen.', 'Tap a prayer when you pray it.'].forEach(function (s) { steps.appendChild(el('li', s)); });
+      card.appendChild(steps);
+      card.appendChild(el('p', 'Ask your parent for your PIN.'));
+      wrap.appendChild(card);
+    });
+    document.body.appendChild(wrap);
+    document.body.classList.add('printing');
+    var cleanup = function () { document.body.classList.remove('printing'); wrap.remove(); window.removeEventListener('afterprint', cleanup); };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+  }
+
+  // Parent editor for a child's profile: display name, age, date of birth and picture.
+  function childProfileEditor(c, canEdit) {
+    var box = el('div', null, 'profile-edit'), base = '/children/' + encodeURIComponent(c.id);
+    var name = document.createElement('input'); name.maxLength = 40; name.placeholder = 'Display name'; name.value = c.displayName || ''; name.setAttribute('aria-label', 'Display name');
+    var age = document.createElement('input'); age.type = 'number'; age.min = '0'; age.max = '120'; age.placeholder = 'Age'; age.value = c.age ? String(c.age) : ''; age.setAttribute('aria-label', 'Age');
+    var dob = document.createElement('input'); dob.type = 'date'; dob.value = c.birthdate || ''; dob.setAttribute('aria-label', 'Date of birth');
+    var file = document.createElement('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/webp'; file.setAttribute('aria-label', 'Profile picture');
+    [name, age, dob, file].forEach(function (i) { i.disabled = !canEdit; box.appendChild(i); });
+    if (!canEdit) return box;
+    box.appendChild(btn('Save profile', function () {
+      famApi('PUT', base + '/profile', { displayName: name.value, age: Number(age.value) || 0, birthdate: dob.value }).then(renderHomeFamily).catch(function (e) { msg(e.message, true); });
+    }));
+    box.appendChild(btn('Upload picture', function () {
+      var chosen = file.files && file.files[0];
+      if (!chosen) { msg('Choose a picture first.', true); return; }
+      M.scalePicture(chosen, 512).then(function (blob) {
+        var data = new FormData(); data.append('file', blob, 'picture.jpg');
+        return fetch('../api/admin/family' + base + '/avatar?site=' + encodeURIComponent(site), { method: 'POST', headers: { 'X-Salah-Screen': '1' }, body: data });
+      }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || 'Could not save that picture'); }); })
+        .then(renderHomeFamily).catch(function (e) { msg(e.message, true); });
+    }, true));
+    if (c.avatar) box.appendChild(btn('Remove picture', function () { famApi('DELETE', base + '/avatar').then(renderHomeFamily).catch(function (e) { msg(e.message, true); }); }, true));
+    return box;
+  }
+
   function renderHomeFamily() {
     if (perm !== 'edit' && perm !== 'view') return;
     var requestID = ++familyRenderID;
     $('homeFamily').textContent = '';
     famApi('GET', '').then(function (f) {
       if (requestID !== familyRenderID) return;
-      var root = $('homeFamily');
-      var code = el('p', 'Family code: ' + f.code); root.appendChild(code);
-      root.appendChild(btn('Copy family code', function () { navigator.clipboard.writeText(f.code); }, true));
-      root.appendChild(btn('Make new code', function () { famApi('POST','/code',{}).then(renderHomeFamily).catch(function(e){msg(e.message,true);}); }, true));
-      var link = location.origin + '/track/?site=' + encodeURIComponent(site), p = el('p', 'Child login: ' + link); root.appendChild(p);
-      root.appendChild(el('p', "Open this link on your child's phone or tablet and choose Add to Home screen.", 'help'));
-      root.appendChild(btn('Copy child link', function () { navigator.clipboard.writeText(link); }, true));
+      var root = $('homeFamily'), canEdit = perm === 'edit';
+      root.appendChild(el('p', 'Family code: ' + f.code));
+      root.appendChild(btn('Copy family code', function () { copyText(f.code); }, true));
+      root.appendChild(btn('Make new code', function () { famApi('POST', '/code', {}).then(renderHomeFamily).catch(function (e) { msg(e.message, true); }); }, true));
+      root.appendChild(childAccessBox(f));
+
       var form = el('form'); form.className = 'grid3';
-      var name = document.createElement('input'); name.maxLength=40; name.required=true; name.placeholder='First name';
-      var colour = document.createElement('select'); ['blue','green','pink','purple','orange','teal','yellow','red'].forEach(function(c){var o=el('option',c);o.value=c;colour.appendChild(o);});
-      var add = btn('Add child', function(){if(!name.value.trim())return;var childName=name.value.trim(),pin=String(Math.floor(100000+Math.random()*900000));famApi('POST','/children',{name:childName,colour:colour.value,pin:pin}).then(function(){alert('PIN for '+childName+': '+pin+'\nShow this once to your child.');renderHomeFamily();}).catch(function(x){msg(x.message,true);});});
-      form.appendChild(name);form.appendChild(colour);form.appendChild(add);
-      root.appendChild(el('h3','Children')); if (perm==='edit') root.appendChild(form);
-      (f.children||[]).forEach(function(c){
-        var row=el('article',null,'adm-row'); var title=el('strong',c.name+' ('+c.colour+')');row.appendChild(title);
-        if(perm==='edit'){
-          row.appendChild(btn('Edit',function(){var n=prompt('Child name',c.name);if(!n)return;var col=prompt('Colour: blue, green, pink, purple, orange, teal, yellow or red',c.colour);famApi('PUT','/children/'+encodeURIComponent(c.id),{name:n,colour:col}).then(renderHomeFamily).catch(function(e){msg(e.message,true);});},true));
-          row.appendChild(btn('Reset PIN',function(){var pin=String(Math.floor(100000+Math.random()*900000));famApi('PUT','/children/'+encodeURIComponent(c.id)+'/pin',{pin:pin}).then(function(){alert('New PIN for '+c.name+': '+pin);}).catch(function(e){msg(e.message,true);});},true));
-          row.appendChild(btn('Sign out devices',function(){famApi('POST','/children/'+encodeURIComponent(c.id)+'/signout',{}).then(renderHomeFamily);},true));
-          row.appendChild(btn('Remove child',function(){if(confirm('Remove '+c.name+' and their prayer history?'))famApi('DELETE','/children/'+encodeURIComponent(c.id)).then(renderHomeFamily);},true));
-        } root.appendChild(row);
+      var name = document.createElement('input'); name.maxLength = 40; name.required = true; name.placeholder = 'First name';
+      var colour = document.createElement('select'); ['blue', 'green', 'pink', 'purple', 'orange', 'teal', 'yellow', 'red'].forEach(function (c) { var o = el('option', c); o.value = c; colour.appendChild(o); });
+      var add = btn('Add child', function () {
+        if (!name.value.trim()) return;
+        var childName = name.value.trim(), pin = String(Math.floor(100000 + Math.random() * 900000));
+        famApi('POST', '/children', { name: childName, colour: colour.value, pin: pin }).then(function () { alert('PIN for ' + childName + ': ' + pin + '\nShow this once to your child.'); renderHomeFamily(); }).catch(function (x) { msg(x.message, true); });
       });
-      var show=document.createElement('input');show.type='checkbox';show.checked=f.showScore;show.disabled=perm!=='edit';var label=el('label',' Show score to children');label.prepend(show);root.appendChild(label);
-      show.onchange=function(){famApi('PUT','/settings',{showScore:show.checked,showHome:f.showHome,weights:f.weights}).catch(function(e){msg(e.message,true);});};
-      var weights=el('p','Score weights (Fard on time / qaza / Sunnah / Nafl): '+f.weights.fardOnTime+' / '+f.weights.fardQaza+' / '+f.weights.sunnah+' / '+f.weights.nafl);root.appendChild(weights);
-      if(perm==='edit')root.appendChild(btn('Edit score weights',function(){var values=['fardOnTime','fardQaza','sunnah','nafl'].map(function(k){return prompt(k+' weight',f.weights[k]);});if(values.some(function(v){return v===null;}))return;var w={fardOnTime:+values[0],fardQaza:+values[1],sunnah:+values[2],nafl:+values[3]};famApi('PUT','/settings',{showScore:f.showScore,showHome:f.showHome,weights:w}).then(renderHomeFamily).catch(function(e){msg(e.message,true);});},true));
-      var sh=document.createElement('input');sh.type='checkbox';sh.checked=f.showHome;sh.disabled=perm!=='edit';var sl=el('label',' Show children on the home screen');sl.prepend(sh);root.appendChild(sl);
-      function showTV(link){lastScreenLink=link;var out=el('p',link);root.appendChild(out);root.appendChild(btn('Copy TV link',function(){navigator.clipboard.writeText(lastScreenLink);},true));}
-      sh.onchange=function(){famApi('PUT','/settings',{showScore:f.showScore,showHome:sh.checked,weights:f.weights,newScreenKey:sh.checked}).then(function(r){renderHomeFamily();if(r.screenKey)showTV(location.origin+'/display/?site='+encodeURIComponent(site)+'&family='+encodeURIComponent(r.screenKey));}).catch(function(e){msg(e.message,true);});};
-      if(f.showHome){root.appendChild(el('p','Children are shown on the home screen. The TV link key is only shown when you make a new link.'));if(lastScreenLink)showTV(lastScreenLink);root.appendChild(btn('Make new TV link',function(){famApi('PUT','/settings',{showScore:f.showScore,showHome:true,weights:f.weights,newScreenKey:true}).then(function(r){showTV(location.origin+'/display/?site='+encodeURIComponent(site)+'&family='+encodeURIComponent(r.screenKey));}).catch(function(e){msg(e.message,true);});},true));}
-    }).catch(function(e){msg(e.message,true);});
+      form.appendChild(name); form.appendChild(colour); form.appendChild(add);
+      root.appendChild(el('h3', 'Children'));
+      if (canEdit) root.appendChild(form);
+
+      (f.children || []).forEach(function (c) {
+        var row = el('article', null, 'adm-row'), head = el('div', null, 'child-head');
+        head.appendChild(childThumb(c));
+        var info = el('div'), details = ['Signs in as ' + c.name];
+        if (c.displayName) details.push('shown as ' + c.displayName);
+        if (c.age) details.push('age ' + c.age);
+        if (c.birthdate) details.push('born ' + c.birthdate);
+        info.appendChild(el('strong', c.name + ' (' + c.colour + ')'));
+        info.appendChild(el('span', details.join(' · '), 'help'));
+        head.appendChild(info); row.appendChild(head);
+        var editor = childProfileEditor(c, canEdit); editor.hidden = true;
+        row.appendChild(btn('Profile', function () { editor.hidden = !editor.hidden; }, true));
+        if (canEdit) {
+          row.appendChild(btn('Edit', function () { var n = prompt('Child name', c.name); if (!n) return; var col = prompt('Colour: blue, green, pink, purple, orange, teal, yellow or red', c.colour); famApi('PUT', '/children/' + encodeURIComponent(c.id), { name: n, colour: col }).then(renderHomeFamily).catch(function (e) { msg(e.message, true); }); }, true));
+          row.appendChild(btn('Reset PIN', function () { var pin = String(Math.floor(100000 + Math.random() * 900000)); famApi('PUT', '/children/' + encodeURIComponent(c.id) + '/pin', { pin: pin }).then(function () { alert('New PIN for ' + c.name + ': ' + pin); }).catch(function (e) { msg(e.message, true); }); }, true));
+          row.appendChild(btn('Sign out devices', function () { famApi('POST', '/children/' + encodeURIComponent(c.id) + '/signout', {}).then(renderHomeFamily); }, true));
+          row.appendChild(btn('Remove child', function () { if (confirm('Remove ' + c.name + ' and their prayer history?')) famApi('DELETE', '/children/' + encodeURIComponent(c.id)).then(renderHomeFamily); }, true));
+        }
+        row.appendChild(editor);
+        root.appendChild(row);
+      });
+
+      root.appendChild(el('h3', 'Home screen and scores'));
+      function save(patch) {
+        var body = Object.assign({ showScore: f.showScore, showHome: f.showHome, showEveryScreen: f.showEveryScreen, showPhotos: f.showPhotos, weights: f.weights }, patch);
+        return famApi('PUT', '/settings', body);
+      }
+      function checkbox(text, checked, onChange, help) {
+        var box = document.createElement('input'); box.type = 'checkbox'; box.checked = !!checked; box.disabled = !canEdit;
+        var label = el('label', ' ' + text); label.prepend(box); root.appendChild(label);
+        if (help) root.appendChild(el('p', help, 'help'));
+        box.onchange = function () { onChange(box.checked).then(renderHomeFamily).catch(function (e) { msg(e.message, true); renderHomeFamily(); }); };
+        return box;
+      }
+      checkbox('Show score to children', f.showScore, function (v) { return save({ showScore: v }); });
+      root.appendChild(el('p', 'Score weights (Fard on time / Fard Qaza / Sunnah / Nafl): ' + f.weights.fardOnTime + ' / ' + f.weights.fardQaza + ' / ' + f.weights.sunnah + ' / ' + f.weights.nafl));
+      root.appendChild(el('p', 'The Sunnah share is 4 times the Sunnah weight (20 by default), spread over the scored Sunnah items including Witr. Asr Sunnah is optional and not scored. The Nafl share is up to 2 times the Nafl weight.', 'help'));
+      if (canEdit) root.appendChild(btn('Edit score weights', function () {
+        var values = ['fardOnTime', 'fardQaza', 'sunnah', 'nafl'].map(function (k) { return prompt(k + ' weight', f.weights[k]); });
+        if (values.some(function (v) { return v === null; })) return;
+        save({ weights: { fardOnTime: +values[0], fardQaza: +values[1], sunnah: +values[2], nafl: +values[3] } }).then(renderHomeFamily).catch(function (e) { msg(e.message, true); });
+      }, true));
+      checkbox('Show children on the home screen', f.showHome, function (v) { return save({ showHome: v }); },
+        'The panel then appears on the display of the computer that runs Salah Screen, with no new link.');
+      if (f.showHome) {
+        checkbox('Show on every screen in this home', f.showEveryScreen, function (v) { return save({ showEveryScreen: v }); },
+          "Anyone on the home Wi-Fi who opens the display link will then see the children's first names and stars.");
+        checkbox('Show profile pictures on the home screen', f.showPhotos, function (v) { return save({ showPhotos: v }); });
+        root.appendChild(el('p', f.hasScreenKey ? 'A secret link for one other screen is active. The key is only shown when you make a new link.' : 'No secret link has been made. You only need one to show the panel on one other screen without turning on Show on every screen.', 'help'));
+        function showTV(link) { lastScreenLink = link; root.appendChild(el('p', link, 'child-link')); root.appendChild(btn('Copy link', function () { copyText(lastScreenLink); }, true)); }
+        if (lastScreenLink) showTV(lastScreenLink);
+        if (canEdit) {
+          root.appendChild(btn('Copy link for one other screen', function () {
+            save({ newScreenKey: true }).then(function (r) {
+              var link = location.origin + '/display/?site=' + encodeURIComponent(site) + '&family=' + encodeURIComponent(r.screenKey);
+              lastScreenLink = link; copyText(link); renderHomeFamily();
+            }).catch(function (e) { msg(e.message, true); });
+          }, true));
+          root.appendChild(btn('Stop old links', function () { lastScreenLink = ''; save({ revokeScreenKey: true }).then(renderHomeFamily).catch(function (e) { msg(e.message, true); }); }, true));
+        }
+      }
+    }).catch(function (e) { msg(e.message, true); });
   }
-  $('todayBtn').onclick=function(){$('trackerToday').hidden=false;$('trackerHistory').hidden=true;renderToday();};
-  $('historyBtn').onclick=function(){$('trackerToday').hidden=true;$('trackerHistory').hidden=false;renderHistory();};
-  var fardNames=['fajr','zuhr','asr','maghrib','isha'];
-  function dayStamp(d,tz){if(tz){try{var parts=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d),out={};parts.forEach(function(p){out[p.type]=p.value;});return out.year+'-'+out.month+'-'+out.day;}catch(e){}}return d.toISOString().slice(0,10);}
-  function prayerSelect(value,values){var s=document.createElement('select');values.forEach(function(v){var o=el('option',v[1]);o.value=v[0];s.appendChild(o);});s.value=value||values[0][0];return s;}
-  function scoreLine(log,weights){weights=weights||{fardOnTime:14,fardQaza:7,sunnah:5,nafl:5};var on=0,qaza=0,missed=0,sunnah=0,nafl=0;fardNames.forEach(function(k){var v=(log[k]||{}).fard;if(v==='on-time')on++;else if(v==='qaza')qaza++;else if(v==='missed')missed++;});['fajr','zuhr','maghrib','isha'].forEach(function(k){if((log['sunnah-'+k]||{}).sunnah)sunnah++;});['tahajjud','duha','other'].forEach(function(k){nafl+=Number((log['nafl-'+k]||{}).nafl||0);});var fardPoints=on*weights.fardOnTime+qaza*weights.fardQaza,sunnahPoints=sunnah*weights.sunnah,naflPoints=Math.min(2,nafl)*weights.nafl,maximum=5*Math.max(weights.fardOnTime,weights.fardQaza)+4*weights.sunnah+2*weights.nafl,total=maximum?Math.round(Math.min(100,(fardPoints+sunnahPoints+naflPoints)*100/maximum)*100)/100:0;return {on:on,qaza:qaza,missed:missed,sunnah:sunnah,nafl:nafl,fard:fardPoints,sunnahPoints:sunnahPoints,naflPoints:naflPoints,total:total};}
-  function streakFrom(logs,child,now){var count=0;for(var i=0;i<365;i++){var d=new Date(now);d.setDate(d.getDate()-i);var s=scoreLine(logs[dayStamp(d)]||{});if(s.on+s.qaza===5)count++;else break;}return count;}
-  function renderToday(){famApi('GET','').then(function(f){var box=$('trackerToday');box.textContent='';var d=dayStamp(new Date(),f.timezone);(f.children||[]).forEach(function(c){var row=el('article',null,'adm-row');row.appendChild(el('h3',c.name));box.appendChild(row);famApi('GET','/logs?child='+encodeURIComponent(c.id)).then(function(v){var log=(v.logs||{})[d]||{};var chips=el('div',null,'prayer-chips');fardNames.forEach(function(k){var item=log[k]||{};var value=item.fard||'not-prayed';var caption=value==='on-time'?'on time':value==='qaza'?'qaza':'not prayed';chips.appendChild(el('span',k+': '+caption,'prayer-chip '+value));});row.appendChild(chips);var sums=scoreLine(log,f.weights);row.appendChild(el('p','Fard '+sums.fard.toFixed(1)+' · Sunnah '+sums.sunnahPoints.toFixed(1)+' · Nafl '+sums.naflPoints.toFixed(1)+' · Stars: '+'★'.repeat(Math.round(sums.total/20))+' · Score: '+sums.total.toFixed(1)));if(perm==='edit')row.appendChild(btn('Correct today',function(){editDay(row,c,d,log,function(){renderToday();});},true));});});});}
-  function editDay(container,child,date,existing,done){var form=el('div',null,'adm-row'), values={};fardNames.forEach(function(k){var label=el('label',k+' ');var sel=prayerSelect((existing[k]||{}).fard||'missed',[['missed','Not prayed'],['on-time','On time'],['qaza','Qaza']]);values[k]=sel;label.appendChild(sel);form.appendChild(label);});
-    ['fajr','zuhr','maghrib','isha'].forEach(function(k){var label=el('label','Sunnah '+k+' ');var sel=prayerSelect((existing['sunnah-'+k]||{}).sunnah?'done':'not-done',[['not-done','Not prayed'],['done','Prayed']]);values['sunnah-'+k]=sel;label.appendChild(sel);form.appendChild(label);});
-    ['tahajjud','duha','other'].forEach(function(k){var label=el('label','Nafl '+k+' ');var input=document.createElement('input');input.type='number';input.min='0';input.max='99';input.value=(existing['nafl-'+k]||{}).nafl||0;values['nafl-'+k]=input;label.appendChild(input);form.appendChild(label);});
-    form.appendChild(btn('Save corrections',function(){var keys=Object.keys(values);keys.reduce(function(task,key){return task.then(function(){return famApi('PUT','/log',{child:child.id,date:date,prayer:key,value:values[key].value,mutationId:'admin-'+Date.now()+'-'+key});});},Promise.resolve()).then(done).catch(function(e){msg(e.message,true);});}));container.appendChild(form);}
+  $('todayBtn').onclick = function () { $('trackerToday').hidden = false; $('trackerHistory').hidden = true; renderToday(); };
+  $('historyBtn').onclick = function () { $('trackerToday').hidden = true; $('trackerHistory').hidden = false; renderHistory(); };
+  var fardNames = ['fajr', 'zuhr', 'asr', 'maghrib', 'isha'];
+  var sunnahItems = [['sunnah-fajr', 'Fajr 2 before'], ['sunnah-zuhr', 'Zuhr 4 before'], ['sunnah-zuhr-after', 'Zuhr 2 after'], ['sunnah-asr', 'Asr 4 before (optional)'], ['sunnah-maghrib', 'Maghrib 2 after'], ['sunnah-isha', 'Isha 2 after'], ['sunnah-witr', 'Witr']];
+  var sunnahScored = ['sunnah-fajr', 'sunnah-zuhr', 'sunnah-zuhr-after', 'sunnah-maghrib', 'sunnah-isha', 'sunnah-witr'];
+  var naflItems = [['nafl-tahajjud', 'Tahajjud'], ['nafl-ishraq', 'Ishraq'], ['nafl-duha', 'Duha (Chasht)'], ['nafl-awwabin', 'Awwabin'], ['nafl-other', 'Other nafl']];
+  function dayStamp(d, tz) { if (tz) { try { var parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d), out = {}; parts.forEach(function (p) { out[p.type] = p.value; }); return out.year + '-' + out.month + '-' + out.day; } catch (e) { } } return d.toISOString().slice(0, 10); }
+  function prayerSelect(value, values) { var s = document.createElement('select'); values.forEach(function (v) { var o = el('option', v[1]); o.value = v[0]; s.appendChild(o); }); s.value = value || values[0][0]; return s; }
+  function scoreLine(log, weights) {
+    weights = weights || { fardOnTime: 14, fardQaza: 7, sunnah: 5, nafl: 5 };
+    var on = 0, qaza = 0, missed = 0, late = 0, sunnah = 0, nafl = 0;
+    fardNames.forEach(function (k) { var item = log[k] || {}, v = item.fard; if (v === 'on-time') { on++; if (item.loggedLate) late++; } else if (v === 'qaza') qaza++; else if (v === 'missed') missed++; });
+    sunnahItems.forEach(function (x) { if ((log[x[0]] || {}).sunnah) sunnah++; });
+    var scoredDone = sunnahScored.filter(function (k) { return (log[k] || {}).sunnah; }).length;
+    naflItems.forEach(function (x) { nafl += Number((log[x[0]] || {}).nafl || 0); });
+    var fardPoints = on * weights.fardOnTime + qaza * weights.fardQaza, sunnahPoints = scoredDone * 4 * weights.sunnah / sunnahScored.length, naflPoints = Math.min(2, nafl) * weights.nafl;
+    var maximum = 5 * Math.max(weights.fardOnTime, weights.fardQaza) + 4 * weights.sunnah + 2 * weights.nafl;
+    var total = maximum ? Math.round(Math.min(100, (fardPoints + sunnahPoints + naflPoints) * 100 / maximum) * 100) / 100 : 0;
+    return { on: on, qaza: qaza, missed: missed, late: late, sunnah: sunnah, nafl: nafl, fard: fardPoints, sunnahPoints: sunnahPoints, naflPoints: naflPoints, total: total };
+  }
+  function streakFrom(logs, child, now) { var count = 0; for (var i = 0; i < 365; i++) { var d = new Date(now); d.setDate(d.getDate() - i); var s = scoreLine(logs[dayStamp(d)] || {}); if (s.on + s.qaza === 5) count++; else break; } return count; }
+  function renderToday() {
+    famApi('GET', '').then(function (f) {
+      var box = $('trackerToday'); box.textContent = ''; var d = dayStamp(new Date(), f.timezone);
+      (f.children || []).forEach(function (c) {
+        var row = el('article', null, 'adm-row'); row.appendChild(el('h3', c.name)); box.appendChild(row);
+        famApi('GET', '/logs?child=' + encodeURIComponent(c.id)).then(function (v) {
+          var log = (v.logs || {})[d] || {}, chips = el('div', null, 'prayer-chips');
+          fardNames.forEach(function (k) {
+            var item = log[k] || {}, value = item.fard || 'not-prayed';
+            var caption = value === 'on-time' ? 'on time' : value === 'qaza' ? 'qaza' : 'not prayed';
+            if (item.loggedLate && value === 'on-time') caption += ' (logged later)';
+            chips.appendChild(el('span', k + ': ' + caption, 'prayer-chip ' + value + (item.loggedLate ? ' late' : '')));
+          });
+          row.appendChild(chips);
+          var sums = scoreLine(log, f.weights);
+          row.appendChild(el('p', 'Fard ' + sums.fard.toFixed(1) + ' · Sunnah ' + sums.sunnahPoints.toFixed(1) + ' (' + sums.sunnah + ' done) · Nafl ' + sums.naflPoints.toFixed(1) + ' (' + sums.nafl + ' counted) · Stars: ' + '★'.repeat(Math.round(sums.total / 20)) + ' · Score: ' + sums.total.toFixed(1)));
+          if (sums.late) row.appendChild(el('p', sums.late + ' prayer' + (sums.late === 1 ? '' : 's') + ' marked On time after the prayer time ended. Use Correct today if that is not right.', 'help'));
+          if (perm === 'edit') row.appendChild(btn('Correct today', function () { editDay(row, c, d, log, function () { renderToday(); }); }, true));
+        });
+      });
+    });
+  }
+  function editDay(container, child, date, existing, done) {
+    var form = el('div', null, 'adm-row'), values = {};
+    fardNames.forEach(function (k) { var label = el('label', k + ' '); var sel = prayerSelect((existing[k] || {}).fard || 'missed', [['missed', 'Not prayed'], ['on-time', 'On time'], ['qaza', 'Qaza']]); values[k] = sel; label.appendChild(sel); form.appendChild(label); });
+    sunnahItems.forEach(function (x) { var label = el('label', 'Sunnah ' + x[1] + ' '); var sel = prayerSelect((existing[x[0]] || {}).sunnah ? 'done' : 'not-done', [['not-done', 'Not prayed'], ['done', 'Prayed']]); values[x[0]] = sel; label.appendChild(sel); form.appendChild(label); });
+    naflItems.forEach(function (x) { var label = el('label', 'Nafl ' + x[1] + ' '); var input = document.createElement('input'); input.type = 'number'; input.min = '0'; input.max = '99'; input.value = (existing[x[0]] || {}).nafl || 0; values[x[0]] = input; label.appendChild(input); form.appendChild(label); });
+    form.appendChild(btn('Save corrections', function () {
+      Object.keys(values).reduce(function (task, key) { return task.then(function () { return famApi('PUT', '/log', { child: child.id, date: date, prayer: key, value: values[key].value, mutationId: 'admin-' + Date.now() + '-' + key }); }); }, Promise.resolve()).then(done).catch(function (e) { msg(e.message, true); });
+    }));
+    container.appendChild(form);
+  }
   function rangeDates(period,anchor,from,to){var end=new Date(anchor+'T12:00:00'),start=new Date(end);if(period==='week'){var day=(end.getDay()+6)%7;start.setDate(end.getDate()-day);}else if(period==='month')start=new Date(end.getFullYear(),end.getMonth(),1);else if(period==='custom')start=new Date(from+'T12:00:00');else start=new Date(end);var final=period==='custom'?new Date(to+'T12:00:00'):end;var out=[];for(var d=new Date(start);d<=final&&out.length<370;d.setDate(d.getDate()+1))out.push(dayStamp(d));return out;}
   function renderHistory(){famApi('GET','').then(function(f){var box=$('trackerHistory');box.textContent='';(f.children||[]).forEach(function(c){var row=el('article',null,'adm-row');row.appendChild(el('h3',c.name));var period=prayerSelect('day',[['day','Day'],['week','Week'],['month','Month'],['custom','Custom range']]);var anchor=document.createElement('input');anchor.type='date';anchor.value=dayStamp(new Date(),f.timezone);var from=document.createElement('input');from.type='date';from.value=anchor.value;var to=document.createElement('input');to.type='date';to.value=anchor.value;row.appendChild(period);row.appendChild(anchor);row.appendChild(from);row.appendChild(to);var results=el('div');row.appendChild(results);function show(){famApi('GET','/logs?child='+encodeURIComponent(c.id)).then(function(v){results.textContent='';var logs=v.logs||{},dates=rangeDates(period.value,anchor.value,from.value,to.value),total={on:0,qaza:0,missed:0,sunnah:0,nafl:0},seen=0;dates.forEach(function(d){var log=logs[d]||{};var sc=scoreLine(log,f.weights);total.on+=sc.on;total.qaza+=sc.qaza;total.missed+=sc.missed;total.sunnah+=sc.sunnah;total.nafl+=sc.nafl;if(Object.keys(log).length)seen++;var entry=el('section',null,'adm-row');entry.appendChild(el('h4',d));entry.appendChild(el('p','Fard: '+sc.on+' on time · '+sc.qaza+' qaza · '+sc.missed+' not prayed · score '+sc.fard.toFixed(1)));entry.appendChild(el('p','Sunnah score '+sc.sunnahPoints.toFixed(1)+' · Nafl score '+sc.naflPoints.toFixed(1)));entry.appendChild(el('p','Score '+sc.total.toFixed(1)));if(perm==='edit')entry.appendChild(btn('Correct day',function(){editDay(entry,c,d,log,show);},true));results.appendChild(entry);});results.prepend(el('p','Period totals: '+total.on+' on time · '+total.qaza+' qaza · '+total.missed+' not prayed · Sunnah '+total.sunnah+' · Nafl '+total.nafl+' · Streak '+streakFrom(logs,c.id,new Date())+' days · '+seen+' days with entries'));});}row.appendChild(btn('Show history',show,true));box.appendChild(row);});});}
   function screenUrl(id) { return location.origin + '/display/' + (id === 'main' ? '' : '?site=' + id); }
