@@ -16,6 +16,11 @@ Runs on a Raspberry Pi, an old PC, Windows, macOS, Linux or Android. No subscrip
 
 </div>
 
+## Videos
+
+* **[Salah Screen at home](docs/videos/home-explainer.mp4)**: first setup, adding children, the family prayer tracker and the home screen with everyone's stars.
+* **[Salah Screen in a masjid](docs/videos/masjid-explainer.mp4)**: first setup, Adhan and Iqamah times, announcements and the masjid display.
+
 ## Why
 
 Masjid display boxes usually cost money every month, need an account in someone else's cloud, and stop working when the internet drops. Many families also want the same screen at home, with when each prayer starts and ends.
