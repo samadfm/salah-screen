@@ -2,8 +2,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,148 @@ import (
 	"testing"
 	"time"
 )
+
+func TestFamilyAuthenticationFlowHTTP(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.handler()
+	request := func(method, path, body, cookie string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "http://localhost:8080"+path, bytes.NewBufferString(body))
+		r.Header.Set("Origin", "http://localhost:8080")
+		r.Header.Set("X-Salah-Screen", "1")
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: "salah_parent", Value: cookie})
+		}
+		if strings.HasPrefix(path, "/api/track/login") {
+			r.RemoteAddr = "192.0.2.2:1234"
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	admin := "admin-flow-token"
+	s.sessMu.Lock()
+	s.sessions[admin] = time.Now().Add(time.Hour)
+	s.sessUser[admin] = mainAdmin
+	s.sessMu.Unlock()
+	adminReq := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/family", strings.NewReader(`{"email":"flow@example.org","password":"family-password-123"}`))
+	adminReq.Header.Set("X-Salah-Screen", "1")
+	adminReq.AddCookie(&http.Cookie{Name: "salah_session", Value: admin})
+	adminRec := httptest.NewRecorder()
+	h.ServeHTTP(adminRec, adminReq)
+	created := adminRec
+	if created.Code != http.StatusOK {
+		t.Fatalf("admin create: %d %s", created.Code, created.Body.String())
+	}
+	login := request(http.MethodPost, "/api/family/login", `{"email":"flow@example.org","password":"family-password-123"}`, "")
+	if login.Code != http.StatusOK {
+		t.Fatalf("parent login: %d %s", login.Code, login.Body.String())
+	}
+	var parentToken string
+	for _, c := range login.Result().Cookies() {
+		if c.Name == "salah_parent" {
+			parentToken = c.Value
+		}
+	}
+	if parentToken == "" {
+		t.Fatal("parent login did not set cookie")
+	}
+	if got := request(http.MethodGet, "/api/family/me", "", parentToken); got.Code != http.StatusOK {
+		t.Fatalf("family me: %d %s", got.Code, got.Body.String())
+	}
+	if got := request(http.MethodPost, "/api/family/children", `{"name":"Ari","colour":"blue","pin":"123456"}`, parentToken); got.Code != http.StatusOK {
+		t.Fatalf("add child: %d %s", got.Code, got.Body.String())
+	}
+	f, err := s.familyByEmail("flow@example.org")
+	if err != nil || len(f.Children) != 1 {
+		t.Fatalf("child not saved: %+v %v", f, err)
+	}
+	childLogin := func(pin string) *httptest.ResponseRecorder {
+		return request(http.MethodPost, "/api/track/login", `{"code":"`+f.Code+`","name":"Ari","pin":"`+pin+`"}`, "")
+	}
+	child := childLogin("123456")
+	if child.Code != http.StatusOK {
+		t.Fatalf("child login: %d %s", child.Code, child.Body.String())
+	}
+	var childToken string
+	for _, c := range child.Result().Cookies() {
+		if c.Name == "salah_child" {
+			childToken = c.Value
+		}
+	}
+	if childToken == "" {
+		t.Fatal("child login did not set cookie")
+	}
+	now := time.Now()
+	date := now.In(s.familySiteLocation(mainSite)).Format("2006-01-02")
+	logBody := fmt.Sprintf(`{"date":%q,"prayer":"fajr","value":"on-time","mutationId":"e2e-prayer-log","loggedAt":%q}`, date, now.Format(time.RFC3339))
+	logReq := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/track/log", bytes.NewBufferString(logBody))
+	logReq.Header.Set("X-Salah-Screen", "1")
+	logReq.AddCookie(&http.Cookie{Name: "salah_child", Value: childToken})
+	logRec := httptest.NewRecorder()
+	h.ServeHTTP(logRec, logReq)
+	if logRec.Code != http.StatusOK {
+		t.Fatalf("child log prayer: %d %s", logRec.Code, logRec.Body.String())
+	}
+	if got := request(http.MethodPut, "/api/family/children/"+f.Children[0].ID+"/pin", `{"pin":"654321"}`, parentToken); got.Code != http.StatusOK {
+		t.Fatalf("reset PIN: %d %s", got.Code, got.Body.String())
+	}
+	if got := childLogin("123456"); got.Code != http.StatusUnauthorized {
+		t.Fatalf("old PIN: %d", got.Code)
+	}
+	if got := childLogin("654321"); got.Code != http.StatusOK {
+		t.Fatalf("new PIN: %d %s", got.Code, got.Body.String())
+	}
+	changed := request(http.MethodPut, "/api/family/account/password", `{"currentPassword":"family-password-123","password":"family-password-456"}`, parentToken)
+	if changed.Code != http.StatusOK {
+		t.Fatalf("change password: %d %s", changed.Code, changed.Body.String())
+	}
+	if got := request(http.MethodPost, "/api/family/login", `{"email":"flow@example.org","password":"family-password-123"}`, ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("old password: %d", got.Code)
+	}
+	if got := request(http.MethodPost, "/api/family/login", `{"email":"flow@example.org","password":"family-password-456"}`, ""); got.Code != http.StatusOK {
+		t.Fatalf("new password: %d %s", got.Code, got.Body.String())
+	}
+	if got := request(http.MethodPost, "/api/family/login", `{"email":"unknown@example.org","password":"wrong-password"}`, ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unknown parent: %d", got.Code)
+	}
+	for i := 0; i < 5; i++ {
+		got := childLogin("999999")
+		if got.Code != http.StatusUnauthorized {
+			t.Fatalf("wrong PIN attempt %d: %d", i+1, got.Code)
+		}
+	}
+	if got := childLogin("654321"); got.Code != http.StatusTooManyRequests {
+		t.Fatalf("child lockout: %d", got.Code)
+	}
+	// Sign up uses its own supported account creation path and the same salt format.
+	enableReq := httptest.NewRequest(http.MethodPut, "http://localhost:8080/api/family/signup", strings.NewReader(`{"enabled":true}`))
+	enableReq.Header.Set("X-Salah-Screen", "1")
+	enableReq.AddCookie(&http.Cookie{Name: "salah_session", Value: admin})
+	enableRec := httptest.NewRecorder()
+	h.ServeHTTP(enableRec, enableReq)
+	if enableRec.Code != http.StatusOK {
+		t.Fatalf("enable family signup: %d %s", enableRec.Code, enableRec.Body.String())
+	}
+	if got := request(http.MethodPost, "/api/family/signup-account", `{"email":"signup@example.org","password":"signup-password-123","guardian":true}`, ""); got.Code != http.StatusOK {
+		t.Fatalf("family signup: %d %s", got.Code, got.Body.String())
+	}
+	if got := request(http.MethodPost, "/api/family/login", `{"email":"signup@example.org","password":"signup-password-123"}`, ""); got.Code != http.StatusOK {
+		t.Fatalf("signup account login: %d %s", got.Code, got.Body.String())
+	}
+	for i := 0; i < 5; i++ {
+		got := request(http.MethodPost, "/api/family/login", `{"email":"flow@example.org","password":"incorrect-password"}`, "")
+		if got.Code != http.StatusUnauthorized {
+			t.Fatalf("wrong password attempt %d: %d", i+1, got.Code)
+		}
+	}
+	if got := request(http.MethodPost, "/api/family/login", `{"email":"flow@example.org","password":"family-password-456"}`, ""); got.Code != http.StatusTooManyRequests {
+		t.Fatalf("parent lockout: %d", got.Code)
+	}
+}
 
 func TestFamilyScoringAndRange(t *testing.T) {
 	w := defaultFamilyWeights()
@@ -45,7 +189,11 @@ func TestFamilyAccountRoutesAndAuthRules(t *testing.T) {
 	}
 	parentToken := "account-parent-token"
 	salt := "00112233445566778899aabbccddeeff"
-	f := familyRecord{ID: "accountfamily", SiteID: mainSite, Email: "parent@example.org", Code: "familycode", Salt: salt, Hash: hex.EncodeToString(s.familyPasswordHash("current-password", []byte(salt), 1)), Iter: 1, Children: []familyChild{{ID: "accountchild", Name: "Ari", Colour: "blue"}}, Logs: map[string]map[string]familyLog{}}
+	passwordHash, hashErr := s.familyPasswordHash("current-password", decodeHex(salt), 1)
+	if hashErr != nil {
+		t.Fatal(hashErr)
+	}
+	f := familyRecord{ID: "accountfamily", SiteID: mainSite, Email: "parent@example.org", Code: "familycode", Salt: salt, Hash: hex.EncodeToString(passwordHash), Iter: 1, Children: []familyChild{{ID: "accountchild", Name: "Ari", Colour: "blue"}}, Logs: map[string]map[string]familyLog{}}
 	if err = s.familyStore.Create(f); err != nil {
 		t.Fatal(err)
 	}

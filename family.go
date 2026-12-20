@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -193,14 +192,11 @@ type familyContextKey struct{}
 func withFamilySession(r *http.Request, x familySession) context.Context {
 	return context.WithValue(r.Context(), familyContextKey{}, x)
 }
-func (s *server) familyPasswordHash(password string, salt []byte, iter int) []byte {
+func (s *server) familyPasswordHash(password string, salt []byte, iter int) ([]byte, error) {
 	if iter < 1 {
 		iter = pbkdfIter
 	}
-	s.hashSlots <- struct{}{}
-	defer func() { <-s.hashSlots }()
-	h, _ := pbkdf2.Key(sha256.New, password, salt, iter, 32)
-	return h
+	return s.hashPassword(password, salt, iter)
 }
 func familyFrom(r *http.Request) familySession {
 	x, _ := r.Context().Value(familyContextKey{}).(familySession)
@@ -256,6 +252,10 @@ func (s *server) handleFamilySignupAccount(w http.ResponseWriter, r *http.Reques
 	}
 	f, e := s.newFamily(q.Email, q.Password, q.Site)
 	if e != nil {
+		if errors.Is(e, errHashBusy) {
+			httpError(w, 503, "password hashing is busy")
+			return
+		}
 		httpError(w, 409, "could not create family")
 		return
 	}
@@ -275,7 +275,11 @@ func (s *server) newFamily(email, password, site string) (familyRecord, error) {
 	}
 	id, code := randomFamilyID(16), randomFamilyID(8)
 	salt := randomHex(16)
-	f := familyRecord{ID: id, SiteID: site, Code: code, Email: email, Salt: salt, Hash: hex.EncodeToString(s.familyPasswordHash(password, []byte(salt), pbkdfIter)), Iter: pbkdfIter, Weights: defaultFamilyWeights(), Children: []familyChild{}, Logs: map[string]map[string]familyLog{}}
+	hash, err := s.familyPasswordHash(password, decodeHex(salt), pbkdfIter)
+	if err != nil {
+		return familyRecord{}, err
+	}
+	f := familyRecord{ID: id, SiteID: site, Code: code, Email: email, Salt: salt, Hash: hex.EncodeToString(hash), Iter: pbkdfIter, Weights: defaultFamilyWeights(), Children: []familyChild{}, Logs: map[string]map[string]familyLog{}}
 	return f, s.familyStore.Create(f)
 }
 func (s *server) handleFamilyAdminCreate(w http.ResponseWriter, r *http.Request) {
@@ -294,6 +298,10 @@ func (s *server) handleFamilyAdminCreate(w http.ResponseWriter, r *http.Request)
 	}
 	f, e := s.newFamily(q.Email, q.Password, mainSite)
 	if e != nil {
+		if errors.Is(e, errHashBusy) {
+			httpError(w, 503, "password hashing is busy")
+			return
+		}
 		httpError(w, 409, "could not create family")
 		return
 	}
@@ -321,7 +329,21 @@ func (s *server) handleFamilyLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, e := s.familyByEmail(q.Email)
-	if e != nil || f.SiteID != q.Site || subtle.ConstantTimeCompare(s.familyPasswordHash(q.Password, decodeHex(f.Salt), f.Iter), decodeHex(f.Hash)) != 1 {
+	valid := false
+	if e == nil {
+		hash, hashErr := s.familyPasswordHash(q.Password, decodeHex(f.Salt), f.Iter)
+		if hashErr != nil {
+			httpError(w, 503, "password hashing is busy")
+			return
+		}
+		valid = f.SiteID == q.Site && subtle.ConstantTimeCompare(hash, decodeHex(f.Hash)) == 1
+	} else {
+		if _, hashErr := s.familyPasswordHash(q.Password, make([]byte, 16), pbkdfIter); hashErr != nil {
+			httpError(w, 503, "password hashing is busy")
+			return
+		}
+	}
+	if !valid {
 		s.recordFail(clientIP(r))
 		httpError(w, 401, "email or password is incorrect")
 		return
@@ -595,7 +617,12 @@ func (s *server) handleFamilyChild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	salt := randomHex(16)
-	f.Children = append(f.Children, familyChild{ID: randomFamilyID(12), Name: strings.TrimSpace(q.Name), Colour: q.Colour, Salt: salt, Hash: hex.EncodeToString(s.familyPasswordHash(q.PIN, []byte(salt), pbkdfIter)), Iter: pbkdfIter})
+	hash, err := s.familyPasswordHash(q.PIN, decodeHex(salt), pbkdfIter)
+	if err != nil {
+		httpError(w, 503, "password hashing is busy")
+		return
+	}
+	f.Children = append(f.Children, familyChild{ID: randomFamilyID(12), Name: strings.TrimSpace(q.Name), Colour: q.Colour, Salt: salt, Hash: hex.EncodeToString(hash), Iter: pbkdfIter})
 	if s.familyStore.Save(f) != nil {
 		httpError(w, 500, "could not save child")
 		return
@@ -652,7 +679,12 @@ func (s *server) handleFamilyResetPIN(w http.ResponseWriter, r *http.Request) {
 	for i := range f.Children {
 		if f.Children[i].ID == r.PathValue("id") {
 			f.Children[i].Salt = randomHex(16)
-			f.Children[i].Hash = hex.EncodeToString(s.familyPasswordHash(q.PIN, []byte(f.Children[i].Salt), pbkdfIter))
+			hash, err := s.familyPasswordHash(q.PIN, decodeHex(f.Children[i].Salt), pbkdfIter)
+			if err != nil {
+				httpError(w, 503, "password hashing is busy")
+				return
+			}
+			f.Children[i].Hash = hex.EncodeToString(hash)
 			_ = s.familySessions.DeleteSessions(f.ID, f.Children[i].ID)
 			if s.familyStore.Save(f) != nil {
 				httpError(w, 500, "could not save PIN")
@@ -737,8 +769,12 @@ func (s *server) handleFamilyRotateCode(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, map[string]string{"code": f.Code})
 }
-func (s *server) parentPasswordMatches(f familyRecord, password string) bool {
-	return subtle.ConstantTimeCompare(s.familyPasswordHash(password, decodeHex(f.Salt), f.Iter), decodeHex(f.Hash)) == 1
+func (s *server) parentPasswordMatches(f familyRecord, password string) (bool, error) {
+	h, err := s.familyPasswordHash(password, decodeHex(f.Salt), f.Iter)
+	if err != nil {
+		return false, err
+	}
+	return subtle.ConstantTimeCompare(h, decodeHex(f.Hash)) == 1, nil
 }
 func (s *server) handleFamilyChangePassword(w http.ResponseWriter, r *http.Request) {
 	var q struct {
@@ -759,7 +795,12 @@ func (s *server) handleFamilyChangePassword(w http.ResponseWriter, r *http.Reque
 		httpError(w, 404, "family not found")
 		return
 	}
-	if !s.parentPasswordMatches(f, q.Current) {
+	matches, hashErr := s.parentPasswordMatches(f, q.Current)
+	if hashErr != nil {
+		httpError(w, 503, "password hashing is busy")
+		return
+	}
+	if !matches {
 		s.recordFail(ip)
 		httpError(w, 401, "current password is incorrect")
 		return
@@ -769,7 +810,12 @@ func (s *server) handleFamilyChangePassword(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	f.Salt = randomHex(16)
-	f.Hash = hex.EncodeToString(s.familyPasswordHash(q.Password, []byte(f.Salt), pbkdfIter))
+	hash, err := s.familyPasswordHash(q.Password, decodeHex(f.Salt), pbkdfIter)
+	if err != nil {
+		httpError(w, 503, "password hashing is busy")
+		return
+	}
+	f.Hash = hex.EncodeToString(hash)
 	f.Iter = pbkdfIter
 	f.MustChangePassword = false
 	if s.familyStore.Save(f) != nil {
@@ -798,7 +844,12 @@ func (s *server) handleFamilyChangeEmail(w http.ResponseWriter, r *http.Request)
 		httpError(w, 429, "too many attempts")
 		return
 	}
-	if !s.parentPasswordMatches(f, q.Current) {
+	matches, hashErr := s.parentPasswordMatches(f, q.Current)
+	if hashErr != nil {
+		httpError(w, 503, "password hashing is busy")
+		return
+	}
+	if !matches {
 		s.recordFail(ip)
 		httpError(w, 401, "current password is incorrect")
 		return
@@ -851,7 +902,12 @@ func (s *server) handleFamilyDeleteSelf(w http.ResponseWriter, r *http.Request) 
 		httpError(w, 429, "too many attempts")
 		return
 	}
-	if !s.parentPasswordMatches(f, q.Current) {
+	matches, hashErr := s.parentPasswordMatches(f, q.Current)
+	if hashErr != nil {
+		httpError(w, 503, "password hashing is busy")
+		return
+	}
+	if !matches {
 		s.recordFail(ip)
 		httpError(w, 401, "current password is incorrect")
 		return
@@ -884,7 +940,12 @@ func (s *server) handleAdminFamilyResetPassword(w http.ResponseWriter, r *http.R
 	}
 	temporary := randomHex(12)
 	f.Salt = randomHex(16)
-	f.Hash = hex.EncodeToString(s.familyPasswordHash(temporary, []byte(f.Salt), pbkdfIter))
+	hash, err := s.familyPasswordHash(temporary, decodeHex(f.Salt), pbkdfIter)
+	if err != nil {
+		httpError(w, 503, "password hashing is busy")
+		return
+	}
+	f.Hash = hex.EncodeToString(hash)
 	f.Iter = pbkdfIter
 	f.MustChangePassword = true
 	if s.familyStore.Save(f) != nil {
@@ -938,7 +999,21 @@ func (s *server) handleChildLogin(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 429, "too many attempts")
 		return
 	}
-	if !ok || !s.childPINRE.MatchString(q.PIN) || subtle.ConstantTimeCompare(s.familyPasswordHash(q.PIN, decodeHex(child.Salt), child.Iter), decodeHex(child.Hash)) != 1 {
+	validPIN := false
+	if ok && s.childPINRE.MatchString(q.PIN) {
+		hash, hashErr := s.familyPasswordHash(q.PIN, decodeHex(child.Salt), child.Iter)
+		if hashErr != nil {
+			httpError(w, 503, "password hashing is busy")
+			return
+		}
+		validPIN = subtle.ConstantTimeCompare(hash, decodeHex(child.Hash)) == 1
+	} else {
+		if _, hashErr := s.familyPasswordHash(q.PIN, make([]byte, 16), pbkdfIter); hashErr != nil {
+			httpError(w, 503, "password hashing is busy")
+			return
+		}
+	}
+	if !validPIN {
 		s.recordFail(ip)
 		if ok {
 			s.failChildPIN(pinKey)
