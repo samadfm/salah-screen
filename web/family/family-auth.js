@@ -27,10 +27,21 @@
       .then(function () { location.reload(); })
       .catch(function (error) { $('error').textContent = error.message; });
   };
-  fetch('/api/family/signup').then(function (response) { return response.json(); }).then(function (data) {
-    $('signupTab').dataset.enabled = data.enabled ? '1' : '';
-    $('signupTab').hidden = !data.enabled;
-    $('signupUnavailable').hidden = !!data.enabled;
-  }).catch(function () { $('signupUnavailable').hidden = false; });
+  fetch('/api/security/family-accounts').then(function (response) { return response.json(); }).then(function (data) {
+    if (data.enabled) {
+      fetch('/api/family/signup').then(function (response) { return response.json(); }).then(function (signupData) {
+        $('signupTab').dataset.enabled = signupData.enabled ? '1' : '';
+        $('signupTab').hidden = !signupData.enabled;
+        $('signupUnavailable').hidden = !!signupData.enabled;
+      }).catch(function () { $('signupUnavailable').hidden = false; });
+      return;
+    }
+    var app = $('app'); app.textContent = '';
+    var card = document.createElement('section'); card.className = 'card';
+    var heading = document.createElement('h1'); heading.textContent = 'Family tracking'; card.appendChild(heading);
+    var note = document.createElement('p'); note.textContent = 'Family tracking is managed in the admin console.'; card.appendChild(note);
+    var link = document.createElement('a'); link.href = '/admin/'; link.textContent = 'Open admin console'; card.appendChild(link);
+    app.appendChild(card);
+  }).catch(function () { });
   mode(false);
 })();

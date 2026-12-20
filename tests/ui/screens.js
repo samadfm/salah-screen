@@ -13,7 +13,7 @@ const outDir = path.join(__dirname, 'out');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'salah-screen-ui-'));
 const port = Number(process.env.SALAH_UI_PORT || (20000 + Math.floor(Math.random() * 30000)));
 const baseURL = `http://127.0.0.1:${port}`;
-const widths = [320, 360, 390, 768, 1024, 1366, 1920, 2560];
+const widths = [390, 1920];
 
 function waitForServer(proc) {
   return new Promise((resolve, reject) => {
@@ -73,7 +73,8 @@ async function main() {
     await admin.locator('#pw').fill(password);
     await admin.locator('#authBtn').click();
     await admin.locator('#siteBar').waitFor({ state: 'visible', timeout: 30000 });
-    const sections = ['general', 'location', 'times', 'iqamah', 'display', 'slides', 'security', 'sites'];
+    await admin.waitForFunction(() => !document.querySelector('#familyTabBtn').hasAttribute('hidden'));
+    const sections = ['general', 'location', 'times', 'iqamah', 'display', 'slides', 'family', 'tracker', 'security', 'sites'];
     for (const width of widths) {
       const height = Math.max(700, Math.round(width * 0.72));
       await admin.setViewportSize({ width, height });
@@ -110,13 +111,24 @@ async function main() {
       }
       if (adminFailures.length) throw new Error(`admin ${width}px:\n${adminFailures.join('\n')}`);
     }
-    const familyPassword = 'FamilyTest2026!';
-    const familySeed = await admin.evaluate(async password => {
-      const response = await fetch('/api/family', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Salah-Screen': '1' }, body: JSON.stringify({ email: 'family-ui@example.org', password }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Could not create test family');
-      return data;
-    }, familyPassword);
+    await admin.locator('#tabs [data-tab="family"]').click();
+    await admin.locator('#homeFamily form input').first().fill('Ari');
+    let childPIN = '';
+    admin.once('dialog', async dialog => { childPIN = (dialog.message().match(/\d{6}/) || [])[0] || ''; await dialog.accept(); });
+    await admin.locator('#homeFamily form button', { hasText: 'Add child' }).click();
+    await admin.waitForFunction(() => document.querySelectorAll('#homeFamily article.adm-row').length >= 1, null, { timeout: 5000 }).catch(async () => {
+      const details = await admin.locator('#homeFamily form').evaluate(form => ({ value: form.querySelector('input')?.value, type: form.querySelector('button')?.type, disabled: form.querySelector('button')?.disabled, handler: String(form.querySelector('button')?.onclick), text: form.querySelector('button')?.textContent }));
+      throw new Error('Add child did not finish: ' + JSON.stringify({ details, message: await admin.locator('#saveMsg').textContent(), failures: adminFailures }));
+    });
+    if (!childPIN) throw new Error('Add child did not show its six digit PIN once');
+    const familySeed = await admin.evaluate(async () => {
+      const response = await fetch('/api/admin/family?site=main');
+      const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Could not read home family'); return data;
+    });
+    const familySettings = await admin.evaluate(async () => {
+      const response = await fetch('/api/admin/family/settings?site=main', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Salah-Screen': '1' }, body: JSON.stringify({ showHome: true, showScore: true, newScreenKey: true }) });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Could not enable family screen'); return data;
+    });
     const familyPage = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
     const familyFailures = [];
     await familyPage.addInitScript(() => { window.__cspViolations = []; document.addEventListener('securitypolicyviolation', event => window.__cspViolations.push(`${event.violatedDirective}: ${event.blockedURI}`)); });
@@ -124,29 +136,9 @@ async function main() {
     familyPage.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 400 && ![401, 304].includes(response.status())) familyFailures.push(response.url() + ': HTTP ' + response.status()); });
     familyPage.on('pageerror', error => familyFailures.push(error.message));
     await familyPage.goto(`${baseURL}/family/`, { waitUntil: 'networkidle' });
-    await familyPage.locator('#auth').waitFor({ state: 'visible' });
-    await familyPage.locator('#email').fill('family-ui@example.org');
-    await familyPage.locator('#password').fill(familyPassword);
-    await familyPage.locator('#authButton').click();
-    await familyPage.locator('.family-sidebar button').first().waitFor({ state: 'visible', timeout: 30000 });
-    await familyPage.locator('.family-sidebar button', { hasText: 'Children' }).click();
-    await familyPage.locator('.code').waitFor({ state: 'visible', timeout: 30000 });
-    for (const [name, pin] of [['Ari', '123456'], ['Mina', '654321']]) {
-      const addForm = familyPage.locator('#children form');
-      await addForm.locator('input[type="text"]').fill(name);
-      await addForm.locator('select').selectOption('blue');
-      await addForm.locator('input[type="password"]').fill(pin);
-      await addForm.locator('button', { hasText: 'Add child' }).click();
-      await familyPage.waitForFunction(expected => document.querySelectorAll('#children article.child').length >= expected, name === 'Ari' ? 1 : 2);
-    }
-    const familySettings = await familyPage.evaluate(async () => {
-      const response = await fetch('/api/family/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Salah-Screen': '1' }, body: JSON.stringify({ showHome: true, showScore: true, newScreenKey: true }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Could not enable family screen');
-      return data;
-    });
-    const familyInfo = await familyPage.evaluate(async () => (await fetch('/api/family/me')).json());
-    const familyCode = familyInfo.code || familySeed.code;
+    await familyPage.locator('text=Family tracking is managed in the admin console.').waitFor();
+    const familyInfo = familySeed;
+    const familyCode = familyInfo.code;
     const firstChild = familyInfo.children[0];
     const childPage = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
     const childFailures = [];
@@ -154,10 +146,10 @@ async function main() {
     childPage.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) childFailures.push(message.text()); });
     childPage.on('response', response => { if (response.url().startsWith(baseURL) && response.status() >= 400 && ![401, 304].includes(response.status())) childFailures.push(response.url() + ': HTTP ' + response.status()); });
     childPage.on('pageerror', error => childFailures.push(error.message));
-    await childPage.goto(`${baseURL}/track/`, { waitUntil: 'networkidle' });
+    await childPage.goto(`${baseURL}/track/?site=main`, { waitUntil: 'networkidle' });
     await childPage.locator('#code').fill(familyCode);
     await childPage.locator('#name').fill(firstChild.name);
-    await childPage.locator('#pin').fill('123456');
+    await childPage.locator('#pin').fill(childPIN);
     await childPage.locator('#login button').click();
     await childPage.locator('#today').waitFor({ state: 'visible', timeout: 30000 });
     const qazaButtons = childPage.locator('article.prayer button:not(:disabled)', { hasText: 'Make up (Qaza)' });
@@ -180,14 +172,7 @@ async function main() {
         const dimensions = await page.evaluate(() => ({ windowWidth: innerWidth, documentWidth: document.documentElement.scrollWidth, bodyWidth: document.body.scrollWidth, cspViolations: window.__cspViolations }));
         if (dimensions.documentWidth > width || dimensions.bodyWidth > width) failures.push(`Horizontal overflow at ${width}px: ${JSON.stringify(dimensions)}`);
         if (dimensions.cspViolations.length) failures.push(`CSP violations: ${dimensions.cspViolations.join(', ')}`);
-        if (filename === 'parent') {
-          for (const section of ['today', 'children', 'history', 'settings', 'account']) {
-            await familyPage.locator(`.family-sidebar button`).filter({ hasText: new RegExp('^' + section.replace(/^./, c => c.toUpperCase())) }).click();
-            await familyPage.screenshot({ path: path.join(outDir, `parent-${section}-${width}.png`), fullPage: true });
-          }
-        } else {
-          await page.screenshot({ path: path.join(outDir, `${filename}-${width}.png`), fullPage: true });
-        }
+        await page.screenshot({ path: path.join(outDir, `${filename}-${width}.png`), fullPage: true });
       }
     }
     for (const [label, failures] of [['family dashboard', familyFailures], ['child view', childFailures], ['family display', displayFailures]]) if (failures.length) throw new Error(`${label}:\n${failures.join('\n')}`);

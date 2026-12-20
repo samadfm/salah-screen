@@ -49,6 +49,8 @@
     <button data-tab="iqamah">Iqamah and Jumu'ah</button>
     <button data-tab="display">Screen</button>
     <button data-tab="slides">Slides</button>
+    <button data-tab="family" id="familyTabBtn">Family</button>
+    <button data-tab="tracker" id="trackerTabBtn">Prayer tracker</button>
     <button data-tab="security">Backup and security</button>
     <button data-tab="sites" id="sitesTabBtn" hidden>Sites and admins</button>
     <button data-tab="families" id="familiesTabBtn" hidden>Families</button>
@@ -223,12 +225,23 @@
     <div id="familyList"></div>
   </section>
 
+  <section class="card tab" data-tab="family" hidden>
+    <h2>Family</h2><p class="help">Add children and manage the links they use to sign in.</p>
+    <div id="homeFamily"></div>
+  </section>
+  <section class="card tab" data-tab="tracker" hidden>
+    <h2>Prayer tracker</h2>
+    <div class="row-btns"><button type="button" class="btn ghost" id="todayBtn">Today</button><button type="button" class="btn ghost" id="historyBtn">History</button></div>
+    <div id="trackerToday"></div><div id="trackerHistory" hidden></div>
+  </section>
+
   <section class="card tab" data-tab="security" hidden>
     <h2>Backup</h2>
     <div class="row-btns"><button class="btn ghost" type="button" id="exportBtn">Download settings</button><label class="btn ghost file">Restore settings <input type="file" id="importFile" accept="application/json"></label></div>
     <h2>Family prayer tracker</h2>
     <label class="chk"><input type="checkbox" id="familySignup"> Allow families to sign up</label>
-    <p class="help">Off by default. When off, only the main admin can create family accounts.</p>
+    <label class="chk"><input type="checkbox" id="separateFamilyAccounts"> Separate family accounts</label>
+    <p class="help">Separate family accounts are off by default. Enable them for a hosted setup; then use Allow families to sign up to control self-service registration.</p>
     <div id="familyAdminControls" hidden>
       <h3>Create a family account</h3>
       <div class="grid2"><label>Parent email <input id="familyEmail" type="email" autocomplete="email"></label><label>Temporary password <input id="familyPassword" type="password" minlength="10" autocomplete="new-password"></label></div>

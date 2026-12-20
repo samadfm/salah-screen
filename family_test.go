@@ -15,9 +15,82 @@ import (
 	"time"
 )
 
+func TestAdminSiteFamilyRoutesPermissionAndMasjidGate(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.setSiteConfig("home", []byte(`{"site":{"mode":"home"}}`))
+	s.setSiteConfig("masjid", []byte(`{"site":{"mode":"masjid"}}`))
+	s.users["viewer"] = &userInfo{Name: "viewer", Sites: map[string]string{"home": permView}}
+	s.users["editor"] = &userInfo{Name: "editor", Sites: map[string]string{"home": permEdit, "masjid": permEdit}}
+	for _, user := range []string{mainAdmin, "viewer", "editor"} {
+		tok := user + "-token"
+		s.sessions[tok] = time.Now().Add(time.Hour)
+		s.sessUser[tok] = user
+	}
+	h := s.handler()
+	request := func(method, path, body, user string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "http://localhost:8080"+path, strings.NewReader(body))
+		req.Header.Set("X-Salah-Screen", "1")
+		req.Header.Set("Origin", "http://localhost:8080")
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: user + "-token"})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if got := request("GET", "/api/admin/family?site=home", "", "viewer"); got.Code != http.StatusOK {
+		t.Fatalf("view permission could not read: %d %s", got.Code, got.Body.String())
+	}
+	if got := request("POST", "/api/admin/family/children?site=home", `{"name":"Ari","colour":"blue","pin":"123456"}`, "viewer"); got.Code != http.StatusForbidden {
+		t.Fatalf("view permission changed family: %d %s", got.Code, got.Body.String())
+	}
+	if got := request("POST", "/api/admin/family/children?site=home", `{"name":"Ari","colour":"blue","pin":"123456"}`, "editor"); got.Code != http.StatusOK {
+		t.Fatalf("edit permission could not add child: %d %s", got.Code, got.Body.String())
+	}
+	rows, err := s.familyStore.List()
+	if err != nil || len(rows) != 1 || len(rows[0].Children) != 1 {
+		t.Fatalf("site family was not created: %d families, err=%v", len(rows), err)
+	}
+	if got := request("GET", "/api/admin/family/logs?site=home&child="+rows[0].Children[0].ID, "", "viewer"); got.Code != http.StatusOK {
+		t.Fatalf("view permission could not read tracker: %d %s", got.Code, got.Body.String())
+	}
+	if got := request("GET", "/api/admin/family?site=masjid", "", "editor"); got.Code != http.StatusNotFound {
+		t.Fatalf("masjid admin family API returned %d", got.Code)
+	}
+	if got := request("POST", "/api/track/login?site=masjid", `{"code":"x","name":"x","pin":"123456"}`, "editor"); got.Code != http.StatusNotFound {
+		t.Fatalf("masjid child API returned %d", got.Code)
+	}
+	if got := request("PUT", "/api/admin/family/settings?site=home", `{"showScore":true}`, "editor"); got.Code != http.StatusOK {
+		t.Fatalf("edit permission could not update settings: %d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestSeparateFamilyAccountsDisabledByDefault(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.separateFamilyAccountsEnabled() {
+		t.Fatal("separate family accounts should default off")
+	}
+	h := s.handler()
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/family/login", strings.NewReader(`{"email":"a@example.org","password":"long-password"}`))
+	req.Header.Set("Origin", "http://localhost:8080")
+	req.Header.Set("X-Salah-Screen", "1")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("legacy family login should be hidden by default, got %d", rec.Code)
+	}
+}
+
 func TestFamilyAuthenticationFlowHTTP(t *testing.T) {
 	s, err := newServer(t.TempDir(), nil, false)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(s.dataDir, "family-accounts.json"), []byte(`{"enabled":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	h := s.handler()
@@ -187,6 +260,9 @@ func TestTrackPrayerKeysAgreeAcrossFamilyViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := writeFileAtomic(filepath.Join(s.dataDir, "family-accounts.json"), []byte(`{"enabled":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	s.setSiteConfig(mainSite, []byte(`{"site":{"mode":"home"},"location":{"tz":"UTC"}}`))
 	now := time.Now().UTC()
 	date := now.Format("2006-01-02")
@@ -276,6 +352,9 @@ func TestTrackPrayerKeysAgreeAcrossFamilyViews(t *testing.T) {
 func TestFamilyAccountRoutesAndAuthRules(t *testing.T) {
 	s, err := newServer(t.TempDir(), nil, false)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(s.dataDir, "family-accounts.json"), []byte(`{"enabled":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	parentToken := "account-parent-token"
@@ -496,6 +575,9 @@ func TestFamilySignupOffByDefaultAndCookiesCannotReachAdminAPIs(t *testing.T) {
 	if s.familySignupEnabled() {
 		t.Fatal("family sign up must default to off")
 	}
+	if err := writeFileAtomic(filepath.Join(s.dataDir, "family-accounts.json"), []byte(`{"enabled":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	req := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/family/signup-account", strings.NewReader(`{"email":"parent@example.org","password":"long-password","guardian":true}`))
 	req.Header.Set("X-Salah-Screen", "1")
 	req.Header.Set("Origin", "http://localhost:8080")
@@ -557,6 +639,9 @@ func TestFamilySignupOffByDefaultAndCookiesCannotReachAdminAPIs(t *testing.T) {
 func TestOfflineTrackMutationIsAcceptedOnceAndPINLocks(t *testing.T) {
 	s, err := newServer(t.TempDir(), nil, false)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(s.dataDir, "family-accounts.json"), []byte(`{"enabled":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	f := familyRecord{ID: "family456", SiteID: mainSite, Code: "abcd5678", Children: []familyChild{{ID: "child456", Name: "Mina", Salt: "01", Hash: "00", Iter: 1}, {ID: "sibling456", Name: "Noor", Salt: "01", Hash: "00", Iter: 1}}, Logs: map[string]map[string]familyLog{}}

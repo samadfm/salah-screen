@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var M = window.SalahScreen, cfg = M.withDefaults(null), serverMode = false, serverVersion = '';
-  var me = null, site = 'main', perm = 'edit';
+  var me = null, site = 'main', perm = 'edit', familyAccountsEnabled = false, lastScreenLink = '', familyRenderID = 0;
   function $(id) { return document.getElementById(id); }
   function api(method, url, body) {
     return fetch('../api/' + url, {
@@ -60,13 +60,15 @@
   function start() {
     $('appView').hidden = false;
     $('logoutBtn').hidden = !serverMode;
-    if (!serverMode) { cfg = M.withDefaults(M.readLocal()); buildDynamic(); fill(); renderSlides(); preview(); return; }
+    if (!serverMode) { $('familyTabBtn').hidden = true; $('trackerTabBtn').hidden = true; cfg = M.withDefaults(M.readLocal()); buildDynamic(); fill(); renderSlides(); preview(); return; }
     api('GET', 'me').then(function (j) {
       me = j;
       if (me.main) checkUpdate(serverVersion);
       $('familySignup').disabled = !me.main;
+      $('separateFamilyAccounts').disabled = !me.main;
       $('familyAdminControls').hidden = !me.main;
-      if (me.main) api('GET', 'family/signup').then(function (v) { $('familySignup').checked = !!v.enabled; }).catch(function () { });
+      if (me.main) api('GET', 'security/family-accounts').then(function(v){familyAccountsEnabled=!!v.enabled;$('separateFamilyAccounts').checked=familyAccountsEnabled;$('familiesTabBtn').hidden=!familyAccountsEnabled;$('familySignup').parentElement.hidden=!familyAccountsEnabled;$('familyAdminControls').hidden=!familyAccountsEnabled; if(familyAccountsEnabled)api('GET','family/signup').then(function(x){$('familySignup').checked=!!x.enabled;}).catch(function(){});}).catch(function(){});
+      else $('familiesTabBtn').hidden = true;
       var sites = me.sites || [], saved = '';
       try { saved = localStorage.getItem('salahscreen.adminSite') || ''; } catch (e) { }
       site = sites.some(function (x) { return x.id === saved; }) ? saved : (sites[0] ? sites[0].id : 'main');
@@ -75,7 +77,6 @@
       sel.value = site;
       $('siteBar').hidden = false;
       $('sitesTabBtn').hidden = !me.main;
-      $('familiesTabBtn').hidden = !me.main;
       if (!sites.length) { msg('No site has been shared with you yet. Ask the main admin.', true); return; }
       loadSite();
     }).catch(function (e) { msg(e.message, true); showAuth('login'); });
@@ -89,11 +90,16 @@
     $('screenLink').href = $('openDisp').href = '../display/' + siteQ();
     fetch('../api/config' + siteQ(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
       cfg = M.withDefaults(j); buildDynamic(); fill(); renderSlides(); preview();
+      var home = cfg.site.mode !== 'masjid';
+      $('familyTabBtn').hidden = !home; $('trackerTabBtn').hidden = !home;
+      if (!home && ['family','tracker'].includes(document.querySelector('#tabs button.on')?.dataset.tab)) document.querySelector('#tabs button[data-tab="general"]').click();
+      if (home && document.querySelector('#tabs button.on')?.dataset.tab === 'family') renderHomeFamily();
       msg(perm === 'edit' ? '' : 'View only: you cannot save changes to this site.', perm !== 'edit');
     });
   }
   $('siteSel').onchange = function () {
     site = this.value;
+    lastScreenLink = '';
     try { localStorage.setItem('salahscreen.adminSite', site); } catch (e) { }
     loadSite();
   };
@@ -101,6 +107,59 @@
   /* ---------- sites and admins (main admin) ---------- */
   function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
   function btn(text, fn, ghost) { var b = el('button', text, ghost ? 'btn ghost' : 'btn'); b.type = 'button'; b.onclick = fn; return b; }
+  function famApi(method, path, body) { return api(method, 'admin/family' + path + (path.indexOf('?') >= 0 ? '&' : '?') + 'site=' + encodeURIComponent(site), body); }
+  function renderHomeFamily() {
+    if (perm !== 'edit' && perm !== 'view') return;
+    var requestID = ++familyRenderID;
+    $('homeFamily').textContent = '';
+    famApi('GET', '').then(function (f) {
+      if (requestID !== familyRenderID) return;
+      var root = $('homeFamily');
+      var code = el('p', 'Family code: ' + f.code); root.appendChild(code);
+      root.appendChild(btn('Copy family code', function () { navigator.clipboard.writeText(f.code); }, true));
+      root.appendChild(btn('Make new code', function () { famApi('POST','/code',{}).then(renderHomeFamily).catch(function(e){msg(e.message,true);}); }, true));
+      var link = location.origin + '/track/?site=' + encodeURIComponent(site), p = el('p', 'Child login: ' + link); root.appendChild(p);
+      root.appendChild(el('p', "Open this link on your child's phone or tablet and choose Add to Home screen.", 'help'));
+      root.appendChild(btn('Copy child link', function () { navigator.clipboard.writeText(link); }, true));
+      var form = el('form'); form.className = 'grid3';
+      var name = document.createElement('input'); name.maxLength=40; name.required=true; name.placeholder='First name';
+      var colour = document.createElement('select'); ['blue','green','pink','purple','orange','teal','yellow','red'].forEach(function(c){var o=el('option',c);o.value=c;colour.appendChild(o);});
+      var add = btn('Add child', function(){if(!name.value.trim())return;var childName=name.value.trim(),pin=String(Math.floor(100000+Math.random()*900000));famApi('POST','/children',{name:childName,colour:colour.value,pin:pin}).then(function(){alert('PIN for '+childName+': '+pin+'\nShow this once to your child.');renderHomeFamily();}).catch(function(x){msg(x.message,true);});});
+      form.appendChild(name);form.appendChild(colour);form.appendChild(add);
+      root.appendChild(el('h3','Children')); if (perm==='edit') root.appendChild(form);
+      (f.children||[]).forEach(function(c){
+        var row=el('article',null,'adm-row'); var title=el('strong',c.name+' ('+c.colour+')');row.appendChild(title);
+        if(perm==='edit'){
+          row.appendChild(btn('Edit',function(){var n=prompt('Child name',c.name);if(!n)return;var col=prompt('Colour: blue, green, pink, purple, orange, teal, yellow or red',c.colour);famApi('PUT','/children/'+encodeURIComponent(c.id),{name:n,colour:col}).then(renderHomeFamily).catch(function(e){msg(e.message,true);});},true));
+          row.appendChild(btn('Reset PIN',function(){var pin=String(Math.floor(100000+Math.random()*900000));famApi('PUT','/children/'+encodeURIComponent(c.id)+'/pin',{pin:pin}).then(function(){alert('New PIN for '+c.name+': '+pin);}).catch(function(e){msg(e.message,true);});},true));
+          row.appendChild(btn('Sign out devices',function(){famApi('POST','/children/'+encodeURIComponent(c.id)+'/signout',{}).then(renderHomeFamily);},true));
+          row.appendChild(btn('Remove child',function(){if(confirm('Remove '+c.name+' and their prayer history?'))famApi('DELETE','/children/'+encodeURIComponent(c.id)).then(renderHomeFamily);},true));
+        } root.appendChild(row);
+      });
+      var show=document.createElement('input');show.type='checkbox';show.checked=f.showScore;show.disabled=perm!=='edit';var label=el('label',' Show score to children');label.prepend(show);root.appendChild(label);
+      show.onchange=function(){famApi('PUT','/settings',{showScore:show.checked,showHome:f.showHome,weights:f.weights}).catch(function(e){msg(e.message,true);});};
+      var weights=el('p','Score weights (Fard on time / qaza / Sunnah / Nafl): '+f.weights.fardOnTime+' / '+f.weights.fardQaza+' / '+f.weights.sunnah+' / '+f.weights.nafl);root.appendChild(weights);
+      if(perm==='edit')root.appendChild(btn('Edit score weights',function(){var values=['fardOnTime','fardQaza','sunnah','nafl'].map(function(k){return prompt(k+' weight',f.weights[k]);});if(values.some(function(v){return v===null;}))return;var w={fardOnTime:+values[0],fardQaza:+values[1],sunnah:+values[2],nafl:+values[3]};famApi('PUT','/settings',{showScore:f.showScore,showHome:f.showHome,weights:w}).then(renderHomeFamily).catch(function(e){msg(e.message,true);});},true));
+      var sh=document.createElement('input');sh.type='checkbox';sh.checked=f.showHome;sh.disabled=perm!=='edit';var sl=el('label',' Show children on the home screen');sl.prepend(sh);root.appendChild(sl);
+      function showTV(link){lastScreenLink=link;var out=el('p',link);root.appendChild(out);root.appendChild(btn('Copy TV link',function(){navigator.clipboard.writeText(lastScreenLink);},true));}
+      sh.onchange=function(){famApi('PUT','/settings',{showScore:f.showScore,showHome:sh.checked,weights:f.weights,newScreenKey:sh.checked}).then(function(r){renderHomeFamily();if(r.screenKey)showTV(location.origin+'/display/?site='+encodeURIComponent(site)+'&family='+encodeURIComponent(r.screenKey));}).catch(function(e){msg(e.message,true);});};
+      if(f.showHome){root.appendChild(el('p','Children are shown on the home screen. The TV link key is only shown when you make a new link.'));if(lastScreenLink)showTV(lastScreenLink);root.appendChild(btn('Make new TV link',function(){famApi('PUT','/settings',{showScore:f.showScore,showHome:true,weights:f.weights,newScreenKey:true}).then(function(r){showTV(location.origin+'/display/?site='+encodeURIComponent(site)+'&family='+encodeURIComponent(r.screenKey));}).catch(function(e){msg(e.message,true);});},true));}
+    }).catch(function(e){msg(e.message,true);});
+  }
+  $('todayBtn').onclick=function(){$('trackerToday').hidden=false;$('trackerHistory').hidden=true;renderToday();};
+  $('historyBtn').onclick=function(){$('trackerToday').hidden=true;$('trackerHistory').hidden=false;renderHistory();};
+  var fardNames=['fajr','zuhr','asr','maghrib','isha'];
+  function dayStamp(d,tz){if(tz){try{var parts=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d),out={};parts.forEach(function(p){out[p.type]=p.value;});return out.year+'-'+out.month+'-'+out.day;}catch(e){}}return d.toISOString().slice(0,10);}
+  function prayerSelect(value,values){var s=document.createElement('select');values.forEach(function(v){var o=el('option',v[1]);o.value=v[0];s.appendChild(o);});s.value=value||values[0][0];return s;}
+  function scoreLine(log,weights){weights=weights||{fardOnTime:14,fardQaza:7,sunnah:5,nafl:5};var on=0,qaza=0,missed=0,sunnah=0,nafl=0;fardNames.forEach(function(k){var v=(log[k]||{}).fard;if(v==='on-time')on++;else if(v==='qaza')qaza++;else if(v==='missed')missed++;});['fajr','zuhr','maghrib','isha'].forEach(function(k){if((log['sunnah-'+k]||{}).sunnah)sunnah++;});['tahajjud','duha','other'].forEach(function(k){nafl+=Number((log['nafl-'+k]||{}).nafl||0);});var fardPoints=on*weights.fardOnTime+qaza*weights.fardQaza,sunnahPoints=sunnah*weights.sunnah,naflPoints=Math.min(2,nafl)*weights.nafl,maximum=5*Math.max(weights.fardOnTime,weights.fardQaza)+4*weights.sunnah+2*weights.nafl,total=maximum?Math.round(Math.min(100,(fardPoints+sunnahPoints+naflPoints)*100/maximum)*100)/100:0;return {on:on,qaza:qaza,missed:missed,sunnah:sunnah,nafl:nafl,fard:fardPoints,sunnahPoints:sunnahPoints,naflPoints:naflPoints,total:total};}
+  function streakFrom(logs,child,now){var count=0;for(var i=0;i<365;i++){var d=new Date(now);d.setDate(d.getDate()-i);var s=scoreLine(logs[dayStamp(d)]||{});if(s.on+s.qaza===5)count++;else break;}return count;}
+  function renderToday(){famApi('GET','').then(function(f){var box=$('trackerToday');box.textContent='';var d=dayStamp(new Date(),f.timezone);(f.children||[]).forEach(function(c){var row=el('article',null,'adm-row');row.appendChild(el('h3',c.name));box.appendChild(row);famApi('GET','/logs?child='+encodeURIComponent(c.id)).then(function(v){var log=(v.logs||{})[d]||{};var chips=el('div',null,'prayer-chips');fardNames.forEach(function(k){var item=log[k]||{};var value=item.fard||'not-prayed';var caption=value==='on-time'?'on time':value==='qaza'?'qaza':'not prayed';chips.appendChild(el('span',k+': '+caption,'prayer-chip '+value));});row.appendChild(chips);var sums=scoreLine(log,f.weights);row.appendChild(el('p','Fard '+sums.fard.toFixed(1)+' · Sunnah '+sums.sunnahPoints.toFixed(1)+' · Nafl '+sums.naflPoints.toFixed(1)+' · Stars: '+'★'.repeat(Math.round(sums.total/20))+' · Score: '+sums.total.toFixed(1)));if(perm==='edit')row.appendChild(btn('Correct today',function(){editDay(row,c,d,log,function(){renderToday();});},true));});});});}
+  function editDay(container,child,date,existing,done){var form=el('div',null,'adm-row'), values={};fardNames.forEach(function(k){var label=el('label',k+' ');var sel=prayerSelect((existing[k]||{}).fard||'missed',[['missed','Not prayed'],['on-time','On time'],['qaza','Qaza']]);values[k]=sel;label.appendChild(sel);form.appendChild(label);});
+    ['fajr','zuhr','maghrib','isha'].forEach(function(k){var label=el('label','Sunnah '+k+' ');var sel=prayerSelect((existing['sunnah-'+k]||{}).sunnah?'done':'not-done',[['not-done','Not prayed'],['done','Prayed']]);values['sunnah-'+k]=sel;label.appendChild(sel);form.appendChild(label);});
+    ['tahajjud','duha','other'].forEach(function(k){var label=el('label','Nafl '+k+' ');var input=document.createElement('input');input.type='number';input.min='0';input.max='99';input.value=(existing['nafl-'+k]||{}).nafl||0;values['nafl-'+k]=input;label.appendChild(input);form.appendChild(label);});
+    form.appendChild(btn('Save corrections',function(){var keys=Object.keys(values);keys.reduce(function(task,key){return task.then(function(){return famApi('PUT','/log',{child:child.id,date:date,prayer:key,value:values[key].value,mutationId:'admin-'+Date.now()+'-'+key});});},Promise.resolve()).then(done).catch(function(e){msg(e.message,true);});}));container.appendChild(form);}
+  function rangeDates(period,anchor,from,to){var end=new Date(anchor+'T12:00:00'),start=new Date(end);if(period==='week'){var day=(end.getDay()+6)%7;start.setDate(end.getDate()-day);}else if(period==='month')start=new Date(end.getFullYear(),end.getMonth(),1);else if(period==='custom')start=new Date(from+'T12:00:00');else start=new Date(end);var final=period==='custom'?new Date(to+'T12:00:00'):end;var out=[];for(var d=new Date(start);d<=final&&out.length<370;d.setDate(d.getDate()+1))out.push(dayStamp(d));return out;}
+  function renderHistory(){famApi('GET','').then(function(f){var box=$('trackerHistory');box.textContent='';(f.children||[]).forEach(function(c){var row=el('article',null,'adm-row');row.appendChild(el('h3',c.name));var period=prayerSelect('day',[['day','Day'],['week','Week'],['month','Month'],['custom','Custom range']]);var anchor=document.createElement('input');anchor.type='date';anchor.value=dayStamp(new Date(),f.timezone);var from=document.createElement('input');from.type='date';from.value=anchor.value;var to=document.createElement('input');to.type='date';to.value=anchor.value;row.appendChild(period);row.appendChild(anchor);row.appendChild(from);row.appendChild(to);var results=el('div');row.appendChild(results);function show(){famApi('GET','/logs?child='+encodeURIComponent(c.id)).then(function(v){results.textContent='';var logs=v.logs||{},dates=rangeDates(period.value,anchor.value,from.value,to.value),total={on:0,qaza:0,missed:0,sunnah:0,nafl:0},seen=0;dates.forEach(function(d){var log=logs[d]||{};var sc=scoreLine(log,f.weights);total.on+=sc.on;total.qaza+=sc.qaza;total.missed+=sc.missed;total.sunnah+=sc.sunnah;total.nafl+=sc.nafl;if(Object.keys(log).length)seen++;var entry=el('section',null,'adm-row');entry.appendChild(el('h4',d));entry.appendChild(el('p','Fard: '+sc.on+' on time · '+sc.qaza+' qaza · '+sc.missed+' not prayed · score '+sc.fard.toFixed(1)));entry.appendChild(el('p','Sunnah score '+sc.sunnahPoints.toFixed(1)+' · Nafl score '+sc.naflPoints.toFixed(1)));entry.appendChild(el('p','Score '+sc.total.toFixed(1)));if(perm==='edit')entry.appendChild(btn('Correct day',function(){editDay(entry,c,d,log,show);},true));results.appendChild(entry);});results.prepend(el('p','Period totals: '+total.on+' on time · '+total.qaza+' qaza · '+total.missed+' not prayed · Sunnah '+total.sunnah+' · Nafl '+total.nafl+' · Streak '+streakFrom(logs,c.id,new Date())+' days · '+seen+' days with entries'));});}row.appendChild(btn('Show history',show,true));box.appendChild(row);});});}
   function screenUrl(id) { return location.origin + '/display/' + (id === 'main' ? '' : '?site=' + id); }
   function permSelect(val) {
     var sel = document.createElement('select');
@@ -145,7 +204,7 @@
       var ns = $('newUserSites'); ns.textContent = '';
       sites.forEach(function (x) { var l = el('label', x.name + ' '); var sel = permSelect(''); sel.dataset.site = x.id; l.appendChild(sel); ns.appendChild(l); });
     }).catch(function (e) { msg(e.message, true); });
-    api('GET', 'families').then(function (r) {
+    if (familyAccountsEnabled) api('GET', 'families').then(function (r) {
       var list = $('familyList'); list.textContent = '';
       (r.families || []).forEach(function (f) {
         var row = el('div', null, 'adm-row');
@@ -186,7 +245,9 @@
     window.scrollTo(0, 0);
     if (window.innerWidth < 900) { var heading = document.querySelector('section.tab[data-tab="' + t + '"] h1, section.tab[data-tab="' + t + '"] h2'); if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); } }
     if (t === 'times') { read(); preview(); }
-    if (t === 'sites' || t === 'families') renderAdmin();
+    if (t === 'sites' || (t === 'families' && familyAccountsEnabled)) renderAdmin();
+    if (t === 'family') renderHomeFamily();
+    if (t === 'tracker') renderToday();
   });
   $('sectionMenuBtn').onclick = function () {
     var open = $('tabs').classList.toggle('menu-open');
@@ -468,6 +529,9 @@
   };
   $('familySignup').onchange = function () {
     api('PUT', 'family/signup', { enabled: this.checked }).then(function () { msg('Family sign up setting saved.'); }).catch(function (e) { this.checked = !this.checked; msg(e.message, true); }.bind(this));
+  };
+  $('separateFamilyAccounts').onchange = function () {
+    api('PUT','security/family-accounts',{enabled:this.checked}).then(function(){familyAccountsEnabled=this.checked;$('familiesTabBtn').hidden=!familyAccountsEnabled;$('familySignup').parentElement.hidden=!familyAccountsEnabled;$('familyAdminControls').hidden=!familyAccountsEnabled;msg('Separate family accounts setting saved.');}).catch(function(e){this.checked=!this.checked;msg(e.message,true);}.bind(this));
   };
   $('createFamilyBtn').onclick = function () {
     api('POST','family',{email:$('familyEmail').value,password:$('familyPassword').value}).then(function(j){$('familyPassword').value='';$('familyCreateResult').textContent='Family created. Family code: '+j.code;}).catch(function(e){$('familyCreateResult').textContent=e.message;});

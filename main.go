@@ -252,7 +252,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/users", s.requireMain(s.handleSaveUser))
 	mux.HandleFunc("DELETE /api/users/{name}", s.requireMain(s.handleDeleteUser))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
-	return s.hostGuard(securityHeaders(mux))
+	return s.hostGuard(securityHeaders(s.familySiteGate(mux)))
 }
 
 func portOf(listen string) string {

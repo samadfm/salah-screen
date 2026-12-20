@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,33 +101,104 @@ func (s *server) familySiteLocation(site string) *time.Location {
 	return time.UTC
 }
 func (s *server) registerFamilyRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/security/family-accounts", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]bool{"enabled": s.separateFamilyAccountsEnabled()})
+	})
+	mux.HandleFunc("PUT /api/security/family-accounts", s.requireMain(func(w http.ResponseWriter, r *http.Request) {
+		if !sameOrigin(r) {
+			httpError(w, 403, "request blocked")
+			return
+		}
+		var v struct {
+			Enabled bool `json:"enabled"`
+		}
+		if !decodeFamily(r, w, &v) {
+			httpError(w, 400, "bad request")
+			return
+		}
+		b, _ := json.Marshal(v)
+		if err := writeFileAtomic(filepath.Join(s.dataDir, "family-accounts.json"), b, 0600); err != nil {
+			httpError(w, 500, "could not save setting")
+			return
+		}
+		writeJSON(w, v)
+	}))
+	// Site-owned family routes use the normal admin session and site permission.
+	adminFamily := func(edit bool, h http.HandlerFunc) http.HandlerFunc {
+		return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+			id := siteParam(r)
+			if !s.siteExists(id) {
+				http.NotFound(w, r)
+				return
+			}
+			if s.siteMode(id) != "home" {
+				http.NotFound(w, r)
+				return
+			}
+			p := s.perm(s.sessionUser(r), id)
+			if p == "" {
+				httpError(w, http.StatusForbidden, "you do not have access to this site")
+				return
+			}
+			if edit && p != permEdit {
+				httpError(w, http.StatusForbidden, "you can only view this site")
+				return
+			}
+			if r.Method != http.MethodGet && !sameOrigin(r) {
+				httpError(w, http.StatusForbidden, "request blocked")
+				return
+			}
+			f, err := s.siteFamily(id)
+			if err != nil {
+				httpError(w, http.StatusInternalServerError, "could not load family")
+				return
+			}
+			x := familySession{FamilyID: f.ID}
+			h(w, r.WithContext(withFamilySession(r, x)))
+		})
+	}
+	mux.HandleFunc("GET /api/admin/family", adminFamily(false, s.handleFamilyMe))
+	mux.HandleFunc("PUT /api/admin/family/settings", adminFamily(true, s.handleFamilySettings))
+	mux.HandleFunc("GET /api/admin/family/logs", adminFamily(false, s.handleFamilyLogs))
+	mux.HandleFunc("PUT /api/admin/family/log", adminFamily(true, s.handleFamilyLog))
+	mux.HandleFunc("POST /api/admin/family/children", adminFamily(true, s.handleFamilyChild))
+	mux.HandleFunc("PUT /api/admin/family/children/{id}", adminFamily(true, s.handleFamilyEditChild))
+	mux.HandleFunc("PUT /api/admin/family/children/{id}/pin", adminFamily(true, s.handleFamilyResetPIN))
+	mux.HandleFunc("POST /api/admin/family/children/{id}/signout", adminFamily(true, s.handleFamilySignoutChildren))
+	mux.HandleFunc("DELETE /api/admin/family/children/{id}", adminFamily(true, s.handleFamilyRemoveChild))
+	mux.HandleFunc("POST /api/admin/family/code", adminFamily(true, s.handleFamilyRotateCode))
+	// The legacy account API is hidden behind an explicit main-admin switch.
 	mux.HandleFunc("GET /api/family/signup", func(w http.ResponseWriter, r *http.Request) {
+		if !s.separateFamilyAccountsEnabled() {
+			http.NotFound(w, r)
+			return
+		}
 		writeJSON(w, map[string]bool{"enabled": s.familySignupEnabled()})
 	})
-	mux.HandleFunc("PUT /api/family/signup", s.requireMain(s.handleFamilySignup))
-	mux.HandleFunc("DELETE /api/family/{id}", s.requireMain(s.handleDeleteFamily))
-	mux.HandleFunc("POST /api/family", s.requireMain(s.handleFamilyAdminCreate))
-	mux.HandleFunc("POST /api/family/signup-account", s.handleFamilySignupAccount)
-	mux.HandleFunc("POST /api/family/login", s.handleFamilyLogin)
-	mux.HandleFunc("POST /api/family/logout", s.requireParent(s.handleFamilyLogout))
-	mux.HandleFunc("GET /api/family/me", s.requireParent(s.handleFamilyMe))
-	mux.HandleFunc("PUT /api/family/settings", s.requireParent(s.handleFamilySettings))
-	mux.HandleFunc("GET /api/family/score", s.requireParent(s.handleFamilyScore))
-	mux.HandleFunc("GET /api/family/logs", s.requireParent(s.handleFamilyLogs))
-	mux.HandleFunc("PUT /api/family/log", s.requireParent(s.handleFamilyLog))
-	mux.HandleFunc("POST /api/family/children", s.requireParent(s.handleFamilyChild))
-	mux.HandleFunc("DELETE /api/family/children/{id}", s.requireParent(s.handleFamilyRemoveChild))
-	mux.HandleFunc("PUT /api/family/children/{id}/pin", s.requireParent(s.handleFamilyResetPIN))
-	mux.HandleFunc("POST /api/family/children/{id}/signout", s.requireParent(s.handleFamilySignoutChildren))
-	mux.HandleFunc("GET /api/family/export", s.requireParent(s.handleFamilyExport))
-	mux.HandleFunc("PUT /api/family/children/{id}", s.requireParent(s.handleFamilyEditChild))
-	mux.HandleFunc("POST /api/family/code", s.requireParent(s.handleFamilyRotateCode))
-	mux.HandleFunc("PUT /api/family/account/password", s.requireParent(s.handleFamilyChangePassword))
-	mux.HandleFunc("PUT /api/family/account/email", s.requireParent(s.handleFamilyChangeEmail))
-	mux.HandleFunc("POST /api/family/account/signout", s.requireParent(s.handleFamilySignoutAll))
-	mux.HandleFunc("DELETE /api/family/account", s.requireParent(s.handleFamilyDeleteSelf))
-	mux.HandleFunc("GET /api/families", s.requireMain(s.handleAdminFamilies))
-	mux.HandleFunc("POST /api/families/{id}/reset-password", s.requireMain(s.handleAdminFamilyResetPassword))
+	mux.HandleFunc("PUT /api/family/signup", s.requireMain(s.requireSeparateFamilyAccounts(s.handleFamilySignup)))
+	mux.HandleFunc("DELETE /api/family/{id}", s.requireMain(s.requireSeparateFamilyAccounts(s.handleDeleteFamily)))
+	mux.HandleFunc("POST /api/family", s.requireMain(s.requireSeparateFamilyAccounts(s.handleFamilyAdminCreate)))
+	mux.HandleFunc("POST /api/family/signup-account", s.requireSeparateFamilyAccounts(s.handleFamilySignupAccount))
+	mux.HandleFunc("POST /api/family/login", s.requireSeparateFamilyAccounts(s.handleFamilyLogin))
+	mux.HandleFunc("POST /api/family/logout", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyLogout)))
+	mux.HandleFunc("GET /api/family/me", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyMe)))
+	mux.HandleFunc("PUT /api/family/settings", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilySettings)))
+	mux.HandleFunc("GET /api/family/score", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyScore)))
+	mux.HandleFunc("GET /api/family/logs", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyLogs)))
+	mux.HandleFunc("PUT /api/family/log", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyLog)))
+	mux.HandleFunc("POST /api/family/children", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyChild)))
+	mux.HandleFunc("DELETE /api/family/children/{id}", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyRemoveChild)))
+	mux.HandleFunc("PUT /api/family/children/{id}/pin", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyResetPIN)))
+	mux.HandleFunc("POST /api/family/children/{id}/signout", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilySignoutChildren)))
+	mux.HandleFunc("GET /api/family/export", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyExport)))
+	mux.HandleFunc("PUT /api/family/children/{id}", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyEditChild)))
+	mux.HandleFunc("POST /api/family/code", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyRotateCode)))
+	mux.HandleFunc("PUT /api/family/account/password", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyChangePassword)))
+	mux.HandleFunc("PUT /api/family/account/email", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyChangeEmail)))
+	mux.HandleFunc("POST /api/family/account/signout", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilySignoutAll)))
+	mux.HandleFunc("DELETE /api/family/account", s.requireSeparateFamilyAccounts(s.requireParent(s.handleFamilyDeleteSelf)))
+	mux.HandleFunc("GET /api/families", s.requireMain(s.requireSeparateFamilyAccounts(s.handleAdminFamilies)))
+	mux.HandleFunc("POST /api/families/{id}/reset-password", s.requireMain(s.requireSeparateFamilyAccounts(s.handleAdminFamilyResetPassword)))
 	mux.HandleFunc("POST /api/track/login", s.handleChildLogin)
 	mux.HandleFunc("POST /api/track/logout", s.requireChild(s.handleChildLogout))
 	mux.HandleFunc("GET /api/track/me", s.requireChild(s.handleChildMe))
@@ -134,6 +206,107 @@ func (s *server) registerFamilyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/track/score", s.requireChild(s.handleTrackScore))
 	mux.HandleFunc("POST /api/track/log", s.requireChild(s.handleTrackLog))
 	mux.HandleFunc("GET /api/family/screen", s.handleFamilyScreen)
+}
+
+func (s *server) requireSeparateFamilyAccounts(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.separateFamilyAccountsEnabled() {
+			http.NotFound(w, r)
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (s *server) familySiteGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/family/") && !strings.HasPrefix(r.URL.Path, "/api/track/") && !strings.HasPrefix(r.URL.Path, "/api/families") && r.URL.Path != "/api/family" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		requested := r.URL.Query().Get("site")
+		if requested != "" && (!s.siteExists(requested) || s.siteMode(requested) != "home") {
+			http.NotFound(w, r)
+			return
+		}
+		id := ""
+		for _, name := range []string{"salah_parent", "salah_child"} {
+			if c, err := r.Cookie(name); err == nil {
+				if x, ok := s.familySessions.Session(hashSessionToken(c.Value)); ok {
+					if f, err := s.familyStore.Get(x.FamilyID); err == nil {
+						id = f.SiteID
+						break
+					}
+				}
+			}
+		}
+		if id == "" {
+			id = requested
+		}
+		if id == "" {
+			id = mainSite
+		}
+		if !s.siteExists(id) || s.siteMode(id) != "home" {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) siteMode(id string) string {
+	s.mu.RLock()
+	d := s.sites[id]
+	var raw []byte
+	if d != nil {
+		raw = append(raw, d.cfg...)
+	}
+	s.mu.RUnlock()
+	var v struct {
+		Site struct {
+			Mode string `json:"mode"`
+		} `json:"site"`
+	}
+	if json.Unmarshal(raw, &v) != nil || v.Site.Mode == "" {
+		return "home"
+	}
+	return v.Site.Mode
+}
+
+func (s *server) separateFamilyAccountsEnabled() bool {
+	b, err := os.ReadFile(filepath.Join(s.dataDir, "family-accounts.json"))
+	if err != nil {
+		return false
+	}
+	var v struct {
+		Enabled bool `json:"enabled"`
+	}
+	return json.Unmarshal(b, &v) == nil && v.Enabled
+}
+
+func (s *server) siteFamily(site string) (familyRecord, error) {
+	s.familyCreateMu.Lock()
+	defer s.familyCreateMu.Unlock()
+	rows, err := s.familyStore.List()
+	if err != nil {
+		return familyRecord{}, err
+	}
+	for _, f := range rows {
+		if f.SiteID == site && f.Email == "" {
+			return f, nil
+		}
+	}
+	id, code := randomFamilyID(16), randomFamilyID(8)
+	salt := randomHex(16)
+	hash, err := s.familyPasswordHash(randomHex(32), decodeHex(salt), pbkdfIter)
+	if err != nil {
+		return familyRecord{}, err
+	}
+	f := familyRecord{ID: id, SiteID: site, Code: code, Salt: salt, Hash: hex.EncodeToString(hash), Iter: pbkdfIter, Weights: defaultFamilyWeights(), Children: []familyChild{}, Logs: map[string]map[string]familyLog{}}
+	if err := s.familyStore.Create(f); err != nil {
+		return familyRecord{}, err
+	}
+	return f, nil
 }
 func (s *server) requestFamilySession(w http.ResponseWriter, r *http.Request, cookie string, child bool) (familySession, bool) {
 	c, e := r.Cookie(cookie)
@@ -246,6 +419,10 @@ func (s *server) handleFamilySignupAccount(w http.ResponseWriter, r *http.Reques
 	if q.Site == "" {
 		q.Site = mainSite
 	}
+	if !s.siteExists(q.Site) || s.siteMode(q.Site) != "home" {
+		http.NotFound(w, r)
+		return
+	}
 	if !s.siteExists(q.Site) {
 		httpError(w, 400, "unknown site")
 		return
@@ -323,6 +500,10 @@ func (s *server) handleFamilyLogin(w http.ResponseWriter, r *http.Request) {
 	q.Email = strings.ToLower(strings.TrimSpace(q.Email))
 	if q.Site == "" {
 		q.Site = mainSite
+	}
+	if !s.siteExists(q.Site) || s.siteMode(q.Site) != "home" {
+		http.NotFound(w, r)
+		return
 	}
 	if s.lockedOut(clientIP(r)) {
 		httpError(w, 429, "too many attempts")
@@ -982,14 +1163,22 @@ func (s *server) handleChildLogin(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, "bad request")
 		return
 	}
+	if q.Site == "" {
+		q.Site = mainSite
+	}
+	if !s.siteExists(q.Site) || s.siteMode(q.Site) != "home" {
+		http.NotFound(w, r)
+		return
+	}
 	ip := clientIP(r)
 	if s.lockedOut(ip) || s.lockedOut(globalFamilyLoginKey) {
 		httpError(w, 429, "too many attempts")
 		return
 	}
 	f, child, ok := s.findChild(strings.ToLower(q.Code), strings.TrimSpace(q.Name))
-	if q.Site == "" {
-		q.Site = mainSite
+	if ok && s.siteMode(f.SiteID) != "home" {
+		http.NotFound(w, r)
+		return
 	}
 	if ok && f.SiteID != q.Site {
 		ok = false

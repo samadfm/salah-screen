@@ -124,17 +124,25 @@ Screens work out the prayer times themselves and keep the last settings, so they
 
 ## Family prayer tracker
 
-The family tracker lets children log their daily prayers from a phone and lets a parent review their family history. Open **Backup and security** in the admin console to allow family sign ups. Sign ups are off by default; the main admin can create family accounts while they are off. Family logins use an email address and password, and no email is sent. A parent creates child profiles with a nickname and six digit PIN, then shares the family code with the children.
+### Home install
 
-If a parent forgets their password, they should contact the main admin for that Salah Screen server. The main admin can open **Families** in `/admin/`, reset the parent's password and pass them the one time temporary password privately. The parent must choose a new password at their next login. Self hosted servers do not send email. The server has a `PasswordResetSender` interface with a no operation implementation as the connection point for a future hosted email reset flow.
+The person who installed Salah Screen is the parent. Sign in to `/admin/`, choose the home site, then open **Family**. Add each child with their first name and a colour. Salah Screen makes a six digit PIN; write it down and show it to that child once. Share the family code and child login link shown on the page. Open the link on the child's phone or tablet and choose **Add to Home screen**. The child signs in with the family code, first name and PIN.
 
-Open `/family/` for the parent page and `/track/` for the child tracker. On Android, open `/track/` in Chrome and use **Add to Home screen** from the browser menu. On iPhone or iPad, open it in Safari, tap **Share**, then **Add to Home Screen**. Prayer entries can be queued on the device while offline and sync when the device reconnects.
+Use **Prayer tracker** to see today's prayers or review a day, week, month or custom date range. You can correct a child's entry from the history. In Family, you can reset a PIN, sign out a child's devices, or remove a child. To show the children on the home display, enable that setting and open the private TV link on the display.
+
+The family is created automatically the first time you open Family for a home site. A masjid site does not show family tracking. Changing a home site to masjid hides its family data; changing it back makes that data available again.
+
+### Optional separate family accounts
+
+Cloud deployments can enable **Separate family accounts** under **Backup and security**. It is off by default. When off, `/family/` directs parents to the admin console. When on, the existing email and password family account pages are available.
+
+Open `/track/?site=<site-id>` for the child tracker. On Android, use **Add to Home screen** from Chrome's browser menu. On iPhone or iPad, tap **Share**, then **Add to Home Screen** in Safari. Prayer entries can be queued on the device while offline and sync when it reconnects.
 
 Family information stays in the server's `data/families` folder. Children are represented by a first name or nickname, an avatar colour and a PIN hash. The tracker does not request location, load weather services, send email, use analytics or contact third party services. Keep the family code and child PINs private.
 
-On a home screen, a parent can turn on **Show children on the home screen** and create a screen link. The link contains a random secret key, shown once; copy it into the screen device's URL. The key is stored as a hash, and replacing the link or turning the setting off immediately invalidates the old one. The screen shows only first names, avatar colours and this week's prayer stars. Family details never appear in masjid mode. The parent can turn the feature off in Family settings.
+On a home screen, a parent can turn on **Show children on the home screen** and make a TV link in the admin console. The link contains a random secret key, shown once. The key is stored as a hash, and replacing the link or turning the setting off immediately invalidates the old one. The screen shows only first names, avatar colours and this week's prayer stars. Family details never appear in masjid mode.
 
-Prayer times are calculated on each phone. The server uses the phone's prayer end time when deciding whether an offline entry counts as on time, but still rejects a recorded time more than five minutes in the future or older than 36 hours. Parents can correct entries for any date from the family page.
+Prayer times are calculated on each phone. The server uses the phone's prayer end time when deciding whether an offline entry counts as on time, but still rejects a recorded time more than five minutes in the future or older than 36 hours. Parents can correct entries for any date from **Prayer tracker** in the admin console.
 
 ## Automatic updates
 
