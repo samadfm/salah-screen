@@ -92,14 +92,17 @@
       cfg = M.withDefaults(j); buildDynamic(); fill(); renderSlides(); preview();
       var home = cfg.site.mode !== 'masjid';
       $('familyTabBtn').hidden = !home; $('trackerTabBtn').hidden = !home;
-      if (!home && ['family','tracker'].includes(document.querySelector('#tabs button.on')?.dataset.tab)) document.querySelector('#tabs button[data-tab="general"]').click();
-      if (home && document.querySelector('#tabs button.on')?.dataset.tab === 'family') renderHomeFamily();
+      var activeTab = document.querySelector('#tabs button.on')?.dataset.tab;
+      if (!home && ['family','tracker'].includes(activeTab)) document.querySelector('#tabs button[data-tab="general"]').click();
+      if (home && activeTab === 'family') renderHomeFamily();
+      if (home && activeTab === 'tracker') renderTracker();
       msg(perm === 'edit' ? '' : 'View only: you cannot save changes to this site.', perm !== 'edit');
     });
   }
   $('siteSel').onchange = function () {
     site = this.value;
     lastScreenLink = '';
+    dash.data = null; dash.sel = null; dash.child = 'all';
     try { localStorage.setItem('salahscreen.adminSite', site); } catch (e) { }
     loadSite();
   };
@@ -201,8 +204,8 @@
       root.appendChild(childAccessBox(f));
 
       var form = el('form'); form.className = 'grid3';
-      var name = document.createElement('input'); name.maxLength = 40; name.required = true; name.placeholder = 'First name';
-      var colour = document.createElement('select'); ['blue', 'green', 'pink', 'purple', 'orange', 'teal', 'yellow', 'red'].forEach(function (c) { var o = el('option', c); o.value = c; colour.appendChild(o); });
+      var name = document.createElement('input'); name.maxLength = 40; name.required = true; name.placeholder = 'First name'; name.setAttribute('aria-label', 'Child first name');
+      var colour = document.createElement('select'); colour.setAttribute('aria-label', 'Child colour'); ['blue', 'green', 'pink', 'purple', 'orange', 'teal', 'yellow', 'red'].forEach(function (c) { var o = el('option', c); o.value = c; colour.appendChild(o); });
       var add = btn('Add child', function () {
         if (!name.value.trim()) return;
         var childName = name.value.trim(), pin = String(Math.floor(100000 + Math.random() * 900000));
@@ -337,7 +340,7 @@
     if (!dash.data) { root.textContent = ''; root.appendChild(el('p', 'Loading prayers...', 'help')); }
     famApi('GET', '').then(function (f) {
       var kids = f.children || [], today = dayStamp(new Date(), f.timezone);
-      if (!kids.length) { root.textContent = ''; root.appendChild(el('p', 'Add your children in Family first. Their prayers will appear here.', 'help')); return; }
+      if (!kids.length) { dash.data = null; dash.sel = null; root.textContent = ''; root.appendChild(el('p', 'Add your children in Family first. Their prayers will appear here.', 'help')); return; }
       return Promise.all(kids.map(function (c) { return famApi('GET', '/logs?child=' + encodeURIComponent(c.id)).then(function (v) { return { child: c, logs: v.logs || {} }; }); }))
         .then(function (rows) { dash.data = { f: f, rows: rows, today: today }; if (dash.child !== 'all' && !kids.some(function (c) { return c.id === dash.child; })) dash.child = 'all'; drawDash(); });
     }).catch(function (e) { msg(e.message, true); });
@@ -397,7 +400,7 @@
     [['On time', s.onPct + '%'], ['Made up', s.qaza], ['Not marked', s.notMarked], ['Sunnah', s.sunnah], ['Nafl', s.nafl], ['Stars', s.stars]].forEach(function (x) { var cell = el('div', null, 'stat'); cell.appendChild(el('b', String(x[1]))); cell.appendChild(el('span', x[0])); grid.appendChild(cell); });
     body.appendChild(grid); card.appendChild(body);
     var todayLog = r.logs[D.today] || {}, dots = el('div', null, 'kid-today'); dots.appendChild(el('span', 'Today', 'muted'));
-    fardNames.forEach(function (k) { var it = todayLog[k] || {}, v = it.fard === 'on-time' ? (it.loggedLate ? 'late' : 'on-time') : it.fard === 'qaza' ? 'qaza' : 'none'; var d = el('span', prayerLabels[k].charAt(0), 'pdot big ' + v); d.title = prayerLabels[k] + ': ' + (v === 'none' ? 'not marked' : v === 'qaza' ? 'made up' : v === 'late' ? 'on time, marked later' : 'on time'); dots.appendChild(d); });
+    fardNames.forEach(function (k) { var it = todayLog[k] || {}, v = it.fard === 'on-time' ? (it.loggedLate ? 'late' : 'on-time') : it.fard === 'qaza' ? 'qaza' : 'none'; var d = el('span', prayerLabels[k].charAt(0), 'pdot big ' + v); var label = prayerLabels[k] + ': ' + (v === 'none' ? 'not marked' : v === 'qaza' ? 'made up' : v === 'late' ? 'on time, marked later' : 'on time'); d.title = label; d.setAttribute('role', 'img'); d.setAttribute('aria-label', label); dots.appendChild(d); });
     card.appendChild(dots);
     if (s.late) card.appendChild(el('p', s.late + ' prayer' + (s.late === 1 ? ' was' : 's were') + ' marked On time after the time ended. Tap the day below to check.', 'help'));
     return card;
@@ -414,7 +417,7 @@
   function chartCard(title, help, content) { var c = el('section', null, 'dash-panel'); c.appendChild(el('h3', title)); if (help) c.appendChild(el('p', help, 'help')); c.appendChild(content); return c; }
   function scoreChart(shown, dates, today) {
     var W = 760, H = 240, L = 34, R = 12, T = 12, B = 30, wrap = el('div', null, 'chart-wrap');
-    var s = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart', role: 'img', 'aria-label': 'Daily score for each child' });
+    var s = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart', role: 'group', 'aria-label': 'Daily score for each child' });
     var x = function (i) { return L + (dates.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (dates.length - 1)); }, y = function (v) { return T + (100 - v) * (H - T - B) / 100; };
     [0, 25, 50, 75, 100].forEach(function (v) { s.appendChild(svgEl('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'grid' })); s.appendChild(svgEl('text', { x: L - 6, y: y(v) + 4, class: 'axis end' }, String(v))); });
     var step = Math.max(1, Math.ceil(dates.length / 8));
@@ -430,10 +433,10 @@
         s.appendChild(svgEl('polyline', { points: avg.join(' '), class: 'line', stroke: col }));
       }
       pts.forEach(function (p) {
-        var dot = svgEl('circle', { cx: p[0], cy: p[1], r: dates.length > 45 ? 3 : dates.length > 14 ? 4 : 5, class: 'pt', fill: col, tabindex: '0' });
         var label = kidName(r.child) + ', ' + fmtDay(p[2].date) + ': score ' + p[2].sc.total.toFixed(0) + ', ' + (p[2].sc.on + p[2].sc.qaza) + ' of 5 prayed';
+        var dot = svgEl('circle', { cx: p[0], cy: p[1], r: dates.length > 45 ? 3 : dates.length > 14 ? 4 : 5, class: 'pt', fill: col, tabindex: '0', role: 'button', 'aria-label': label });
         dot.appendChild(svgEl('title', {}, label));
-        var showTip = function () { tip.textContent = label; tip.hidden = false; var box = s.getBoundingClientRect(); tip.style.left = Math.min(box.width - 10, Math.max(10, p[0] * box.width / W)) + 'px'; tip.style.top = (p[1] * box.height / H) + 'px'; };
+        var showTip = function () { tip.textContent = label; tip.hidden = false; var box = s.getBoundingClientRect(), half = (tip.offsetWidth || 160) / 2 + 4; tip.style.left = Math.min(Math.max(half, box.width - half), Math.max(half, p[0] * box.width / W)) + 'px'; tip.style.top = (p[1] * box.height / H) + 'px'; };
         dot.addEventListener('mouseenter', showTip); dot.addEventListener('focus', showTip);
         dot.addEventListener('mouseleave', function () { tip.hidden = true; }); dot.addEventListener('blur', function () { tip.hidden = true; });
         var pick = function () { dash.sel = { childId: r.child.id, date: p[2].date }; showDay(r.child.id, p[2].date); };
@@ -471,10 +474,10 @@
     var tb = el('tbody');
     r.st.days.slice().reverse().forEach(function (day) {
       if (day.future) return;
-      var tr = el('tr', null, 'sheet-row'); tr.tabIndex = 0;
+      var tr = el('tr', null, 'sheet-row'); tr.tabIndex = 0; tr.dataset.child = r.child.id; tr.dataset.date = day.date;
       if (dash.sel && dash.sel.childId === r.child.id && dash.sel.date === day.date) tr.classList.add('picked');
       tr.appendChild(el('td', day.date === D.today ? 'Today' : fmtDay(day.date)));
-      fardNames.forEach(function (k) { var it = day.log[k] || {}, v = it.fard === 'on-time' ? (it.loggedLate ? 'late' : 'on-time') : it.fard === 'qaza' ? 'qaza' : 'none'; var td = el('td'); var d = el('i', null, 'pdot ' + v); d.title = prayerLabels[k]; td.appendChild(d); tr.appendChild(td); });
+      fardNames.forEach(function (k) { var it = day.log[k] || {}, v = it.fard === 'on-time' ? (it.loggedLate ? 'late' : 'on-time') : it.fard === 'qaza' ? 'qaza' : 'none'; var td = el('td'); var d = el('i', null, 'pdot ' + v); var statusText = prayerLabels[k] + ': ' + (v === 'none' ? 'not marked' : v === 'qaza' ? 'made up' : v === 'late' ? 'on time, marked later' : 'on time'); d.title = statusText; d.setAttribute('role', 'img'); d.setAttribute('aria-label', statusText); td.appendChild(d); tr.appendChild(td); });
       tr.appendChild(el('td', String(day.sc.sunnah))); tr.appendChild(el('td', String(day.sc.nafl)));
       var sc = el('td', day.sc.total.toFixed(0), 'score-cell ' + (day.sc.total >= 80 ? 'hi' : day.sc.total >= 50 ? 'mid' : 'lo')); tr.appendChild(sc);
       var pick = function () { dash.sel = { childId: r.child.id, date: day.date }; showDay(r.child.id, day.date); };
@@ -504,7 +507,7 @@
     var anchor = document.querySelector('.dash-cards');
     if (anchor) anchor.after(panel); else $('trackerDash').appendChild(panel);
     panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    document.querySelectorAll('.sheet-row').forEach(function (tr) { if (tr.closest('.sheet') && tr.closest('.sheet').firstChild.textContent === kidName(r.child) && tr.firstChild.textContent === (date === D.today ? 'Today' : fmtDay(date))) tr.classList.add('picked'); });
+    document.querySelectorAll('.sheet-row').forEach(function (tr) { if (tr.dataset.child === childId && tr.dataset.date === date) tr.classList.add('picked'); });
   }
   function downloadCsv(rows, dates) {
     var lines = [['Child', 'Date', 'Fajr', 'Zuhr', 'Asr', 'Maghrib', 'Isha', 'Sunnah', 'Nafl', 'Score'].join(',')];
@@ -514,12 +517,13 @@
     document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
   function editDay(container, child, date, existing, done) {
-    var form = el('div', null, 'adm-row'), values = {};
-    fardNames.forEach(function (k) { var label = el('label', k + ' '); var sel = prayerSelect((existing[k] || {}).fard || 'missed', [['missed', 'Not prayed'], ['on-time', 'On time'], ['qaza', 'Qaza']]); values[k] = sel; label.appendChild(sel); form.appendChild(label); });
+    var prev = container.querySelector('.day-edit-form'); if (prev) prev.remove();
+    var form = el('div', null, 'adm-row day-edit-form'), values = {};
+    fardNames.forEach(function (k) { var label = el('label', prayerLabels[k] + ' '); var sel = prayerSelect((existing[k] || {}).fard || 'missed', [['missed', 'Not prayed'], ['on-time', 'On time'], ['qaza', 'Qaza']]); values[k] = sel; label.appendChild(sel); form.appendChild(label); });
     sunnahItems.forEach(function (x) { var label = el('label', 'Sunnah ' + x[1] + ' '); var sel = prayerSelect((existing[x[0]] || {}).sunnah ? 'done' : 'not-done', [['not-done', 'Not prayed'], ['done', 'Prayed']]); values[x[0]] = sel; label.appendChild(sel); form.appendChild(label); });
     naflItems.forEach(function (x) { var label = el('label', 'Nafl ' + x[1] + ' '); var input = document.createElement('input'); input.type = 'number'; input.min = '0'; input.max = '99'; input.value = (existing[x[0]] || {}).nafl || 0; values[x[0]] = input; label.appendChild(input); form.appendChild(label); });
     form.appendChild(btn('Save corrections', function () {
-      Object.keys(values).reduce(function (task, key) { return task.then(function () { return famApi('PUT', '/log', { child: child.id, date: date, prayer: key, value: values[key].value, mutationId: 'admin-' + Date.now() + '-' + key }); }); }, Promise.resolve()).then(done).catch(function (e) { msg(e.message, true); });
+      Object.keys(values).reduce(function (task, key) { var raw = values[key].type === 'number' ? String(Math.max(0, Math.min(99, Math.trunc(Number(values[key].value) || 0)))) : values[key].value; return task.then(function () { return famApi('PUT', '/log', { child: child.id, date: date, prayer: key, value: raw, mutationId: 'admin-' + Date.now() + '-' + key }); }); }, Promise.resolve()).then(done).catch(function (e) { msg(e.message, true); });
     }));
     container.appendChild(form);
   }
@@ -641,7 +645,7 @@
       names.insertAdjacentHTML('beforeend', '<label>' + k + ' <input maxlength="30" data-path="display.names.' + k + '"></label>');
     });
     M.SALAH.forEach(function (k) {
-      iq.insertAdjacentHTML('beforeend', '<div class="iq-row"><b>' + k + '</b><select data-path="iqamah.' + k + '.type"><option value="offset">minutes after Adhan</option><option value="fixed">fixed time</option></select><input data-path="iqamah.' + k + '.value" placeholder="15 or 13:30"></div>');
+      iq.insertAdjacentHTML('beforeend', '<div class="iq-row"><b>' + k + '</b><select aria-label="' + k + ' Iqamah mode" data-path="iqamah.' + k + '.type"><option value="offset">minutes after Adhan</option><option value="fixed">fixed time</option></select><input aria-label="' + k + ' Iqamah time" data-path="iqamah.' + k + '.value" placeholder="15 or 13:30"></div>');
     });
     var tz = $('tzList');
     if (!tz.children.length && Intl.supportedValuesOf) Intl.supportedValuesOf('timeZone').forEach(function (z) { var o = document.createElement('option'); o.value = z; tz.appendChild(o); });
@@ -705,7 +709,11 @@
     }
     if (serverMode && perm !== 'edit') { msg('View only: you cannot save changes to this site.', true); return; }
     var p = serverMode ? api('PUT', 'config' + siteQ(), cfg) : Promise.resolve(M.writeLocal(cfg));
-    p.then(function () { msg('Saved. The screen updates within 1 minute.'); preview(); }).catch(function (e) { msg(e.message, true); if (/log in/.test(e.message)) showAuth('login'); });
+    p.then(function () {
+      var home = cfg.site.mode !== 'masjid';
+      $('familyTabBtn').hidden = !home; $('trackerTabBtn').hidden = !home;
+      msg('Saved. The screen updates within 1 minute.'); preview();
+    }).catch(function (e) { msg(e.message, true); if (/log in/.test(e.message)) showAuth('login'); });
   };
   $('logoutBtn').onclick = function () { api('POST', 'logout', {}).then(function () { location.reload(); }); };
   $('presetBtn').onclick = function () {

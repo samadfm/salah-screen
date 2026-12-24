@@ -167,7 +167,7 @@ Screens work out the prayer times themselves and keep the last settings, so they
 
 The person who installed Salah Screen is the parent. Sign in to `/admin/`, choose the home site, then open **Family**. Add each child with their first name and a colour. Salah Screen makes a six digit PIN; write it down and show it to that child once. Share the family code and child login link shown on the page. Open the link on the child's phone or tablet and choose **Add to Home screen**. The child signs in with the family code, first name and PIN and stays signed in for 365 days of use. The Family page also shows a QR code for the child link and a Print instructions button (one card per child, never the PIN). The child app has a menu with Today, My prayers (attendance view), My profile (picture, display name, age) and Sign out, plus Sunnah items, Witr and Nafl counters.
 
-Use **Prayer tracker** for the parent dashboard: pick Today, 7 days, 30 days, 3 months or your own dates, see each child's score, streak and stars, a daily score chart, which prayer needs the most encouragement, and a day by day sheet. Tap any day to see it or correct it, or download the period as a CSV file. In Family, you can reset a PIN, sign out a child's devices, or remove a child. To show the children on the home display, enable that setting and open the private TV link on the display.
+Use **Prayer tracker** for the parent dashboard: pick Today, 7 days, 30 days, 3 months or your own dates, see each child's score, streak and stars, a daily score chart, which prayer needs the most encouragement, and a day by day sheet. Tap any day to see it or correct it, or download the period as a CSV file. In Family, you can reset a PIN, sign out a child's devices, or remove a child. To show the children on the home display, turn on **Show children on the home screen**; it appears right away on the screen connected to the server, and for another screen you can either turn on **Show on every screen in this home** or copy a secret link for that screen.
 
 The family is created automatically the first time you open Family for a home site. A masjid site does not show family tracking. Changing a home site to masjid hides its family data; changing it back makes that data available again.
 
@@ -220,9 +220,9 @@ Built to be safe on a shared network such as a masjid office or a house with ten
 * HttpOnly, SameSite Strict session cookies. Every change also needs a custom header, a matching Origin and a local Host header, so other websites and DNS rebinding cannot read or change your screen.
 * Strict Content Security Policy, no inline scripts, and all text you enter is shown as plain text.
 * Release files are published with SHA256 checksums, and the installer and updaters refuse any file that does not match.
-* Uploads accept only PNG, JPG, WEBP and GIF images up to 8 MB and 4096 x 4096 pixels, checked by their content and saved under random names.
+* Uploads accept only PNG, JPG, WEBP and GIF images (up to 8 MB and 4096 x 4096 pixels, or 1 MB PNG, JPG and WEBP for child profile pictures) and MP3 or OGG audio (up to 8 MB), checked by their content and saved under random names.
 * Runs as a dedicated unprivileged system user (`_salahscreen`) with a hardened systemd service, or as a non root Docker container.
-* No analytics and no accounts. Nothing leaves your network except the weather, city search and logged in admin update notice requests made by the browser.
+* No analytics and no cloud accounts. Nothing leaves your network except the automatic update check on Linux and Windows installs and the browser requests for weather, city search and the logged in admin update notice.
 
 Keep it on your local network. If you need to reach it from outside, use a VPN such as WireGuard or Tailscale instead of opening a port on your router. Forgot the password? On Linux run `sudo /opt/salah-screen/salah-screen -data /var/lib/salah-screen -reset-password && sudo systemctl restart salah-screen` (or `salah-screen -reset-password` if using `./data`).
 

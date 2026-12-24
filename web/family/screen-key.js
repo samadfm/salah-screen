@@ -34,7 +34,8 @@
     checkbox.addEventListener('change', function () { if (!checkbox.checked) output.textContent = ''; });
     rotate.onclick = function () {
       checkbox.checked = true;
-      fetch('/api/family/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Salah-Screen': '1' }, credentials: 'same-origin', body: JSON.stringify({ showScore: !!settings.querySelector('#showScore').checked, showHome: true, newScreenKey: true }) })
+      var showScore = settings.querySelector('#showScore');
+      fetch('/api/family/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Salah-Screen': '1' }, credentials: 'same-origin', body: JSON.stringify({ showScore: !!(showScore && showScore.checked), showHome: true, newScreenKey: true }) })
         .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw Error(j.error || 'Could not create screen link'); return j; }); })
         .then(function (j) { var url = new URL('/display/', location.origin); url.searchParams.set('site', new URLSearchParams(location.search).get('site') || 'main'); url.searchParams.set('family', j.screenKey); output.textContent = 'Copy this link now. It will only be shown once: ' + url.href; })
         .catch(function (e) { output.textContent = e.message; });

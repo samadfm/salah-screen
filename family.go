@@ -236,9 +236,27 @@ func (s *server) requireSeparateFamilyAccounts(h http.HandlerFunc) http.HandlerF
 	}
 }
 
+func (s *server) hasHomeSite() bool {
+	s.mu.RLock()
+	ids := make([]string, 0, len(s.sites))
+	for id := range s.sites {
+		ids = append(ids, id)
+	}
+	s.mu.RUnlock()
+	for _, id := range ids {
+		if s.siteMode(id) == "home" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *server) familySiteGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/family/") && !strings.HasPrefix(r.URL.Path, "/api/track/") && !strings.HasPrefix(r.URL.Path, "/api/families") && r.URL.Path != "/api/family" {
+		path := r.URL.Path
+		isTrack := strings.HasPrefix(path, "/api/track/")
+		isFamily := strings.HasPrefix(path, "/api/family/") || strings.HasPrefix(path, "/api/families") || path == "/api/family"
+		if !isTrack && !isFamily {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -247,13 +265,18 @@ func (s *server) familySiteGate(next http.Handler) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		cookie := ""
+		if isTrack && path != "/api/track/login" {
+			cookie = "salah_child"
+		} else if strings.HasPrefix(path, "/api/family/") && path != "/api/family/login" && path != "/api/family/signup-account" && path != "/api/family/signup" && path != "/api/family/screen" && path != "/api/family/screen/photo" && !(r.Method == http.MethodDelete && path != "/api/family/account") {
+			cookie = "salah_parent"
+		}
 		id := ""
-		for _, name := range []string{"salah_parent", "salah_child"} {
-			if c, err := r.Cookie(name); err == nil {
+		if cookie != "" {
+			if c, err := r.Cookie(cookie); err == nil {
 				if x, ok := s.familySessions.Session(hashSessionToken(c.Value)); ok {
 					if f, err := s.familyStore.Get(x.FamilyID); err == nil {
 						id = f.SiteID
-						break
 					}
 				}
 			}
@@ -262,6 +285,14 @@ func (s *server) familySiteGate(next http.Handler) http.Handler {
 			id = requested
 		}
 		if id == "" {
+			if path == "/api/track/login" || path == "/api/family/login" || path == "/api/family/signup-account" || path == "/api/family/signup" || strings.HasPrefix(path, "/api/families") || (r.Method == http.MethodDelete && strings.HasPrefix(path, "/api/family/") && path != "/api/family/account") {
+				if !s.hasHomeSite() {
+					http.NotFound(w, r)
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
 			id = mainSite
 		}
 		if !s.siteExists(id) || s.siteMode(id) != "home" {
@@ -356,11 +387,16 @@ func (s *server) requireParent(h http.HandlerFunc) http.HandlerFunc {
 			httpError(w, 401, "please log in")
 			return
 		}
+		f, err := s.familyStore.Get(x.FamilyID)
+		if err != nil || !s.siteExists(f.SiteID) || s.siteMode(f.SiteID) != "home" {
+			http.NotFound(w, r)
+			return
+		}
 		if r.Method != "GET" && !sameOrigin(r) {
 			httpError(w, 403, "request blocked")
 			return
 		}
-		if f, err := s.familyStore.Get(x.FamilyID); err == nil && f.MustChangePassword && !(r.Method == "GET" && r.URL.Path == "/api/family/me") && r.URL.Path != "/api/family/account/password" && r.URL.Path != "/api/family/logout" {
+		if f.MustChangePassword && !(r.Method == "GET" && r.URL.Path == "/api/family/me") && r.URL.Path != "/api/family/account/password" && r.URL.Path != "/api/family/logout" {
 			httpError(w, 403, "change your temporary password before continuing")
 			return
 		}
@@ -373,6 +409,11 @@ func (s *server) requireChild(h http.HandlerFunc) http.HandlerFunc {
 		x, ok := s.requestFamilySession(w, r, "salah_child", true)
 		if !ok {
 			httpError(w, 401, "please log in")
+			return
+		}
+		f, err := s.familyStore.Get(x.FamilyID)
+		if err != nil || !s.siteExists(f.SiteID) || s.siteMode(f.SiteID) != "home" {
+			http.NotFound(w, r)
 			return
 		}
 		if r.Method != "GET" && !sameOrigin(r) {
@@ -587,11 +628,11 @@ func (s *server) handleFamilyLogout(w http.ResponseWriter, r *http.Request) {
 	if c, e := r.Cookie("salah_parent"); e == nil {
 		_ = s.familySessions.DeleteSession(hashSessionToken(c.Value))
 	}
-	s.clearFamilyCookie(w, "salah_parent")
+	s.clearFamilyCookie(w, r, "salah_parent")
 	writeJSON(w, map[string]bool{"ok": true})
 }
-func (s *server) clearFamilyCookie(w http.ResponseWriter, name string) {
-	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+func (s *server) clearFamilyCookie(w http.ResponseWriter, r *http.Request, name string) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.isSecureRequest(r), MaxAge: -1})
 }
 func publicFamily(f familyRecord) any {
 	weights := f.Weights
@@ -1131,7 +1172,7 @@ func (s *server) handleFamilySignoutAll(w http.ResponseWriter, r *http.Request) 
 		httpError(w, 500, "could not sign out devices")
 		return
 	}
-	s.clearFamilyCookie(w, "salah_parent")
+	s.clearFamilyCookie(w, r, "salah_parent")
 	writeJSON(w, map[string]bool{"ok": true})
 }
 func (s *server) handleFamilyDeleteSelf(w http.ResponseWriter, r *http.Request) {
@@ -1172,7 +1213,7 @@ func (s *server) handleFamilyDeleteSelf(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	_ = s.familySessions.DeleteSessions(f.ID, "")
-	s.clearFamilyCookie(w, "salah_parent")
+	s.clearFamilyCookie(w, r, "salah_parent")
 	writeJSON(w, map[string]bool{"ok": true})
 }
 func (s *server) handleAdminFamilies(w http.ResponseWriter, r *http.Request) {
@@ -1250,12 +1291,12 @@ func (s *server) handleChildLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, child, ok := s.findChild(strings.ToLower(q.Code), strings.TrimSpace(q.Name))
+	if ok && f.SiteID != q.Site {
+		ok = false
+	}
 	if ok && s.siteMode(f.SiteID) != "home" {
 		http.NotFound(w, r)
 		return
-	}
-	if ok && f.SiteID != q.Site {
-		ok = false
 	}
 	pinKey := f.ID + ":" + child.ID
 	if ok && s.childPinLocked(pinKey) {
@@ -1333,7 +1374,7 @@ func (s *server) handleChildLogout(w http.ResponseWriter, r *http.Request) {
 	if c, e := r.Cookie("salah_child"); e == nil {
 		_ = s.familySessions.DeleteSession(hashSessionToken(c.Value))
 	}
-	s.clearFamilyCookie(w, "salah_child")
+	s.clearFamilyCookie(w, r, "salah_child")
 	writeJSON(w, map[string]bool{"ok": true})
 }
 func (s *server) childFamily(r *http.Request) (familyRecord, familyChild, error) {

@@ -652,7 +652,7 @@ func TestOfflineTrackMutationIsAcceptedOnceAndPINLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	date := now.Format("2006-01-02")
+	date := now.In(s.familySiteLocation(mainSite)).Format("2006-01-02")
 	other := familyRecord{ID: "family789", SiteID: mainSite, Children: []familyChild{{ID: "other789", Name: "Sam"}}, Logs: map[string]map[string]familyLog{date: {"other789|maghrib": {Fard: "on-time"}}}}
 	if err := s.familyStore.Create(other); err != nil {
 		t.Fatal(err)
@@ -956,7 +956,7 @@ func TestChildCannotReachAnotherChildsDataOrPicture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	date := time.Now().Format("2006-01-02")
+	date := time.Now().In(s.familySiteLocation(mainSite)).Format("2006-01-02")
 	f := familyRecord{ID: "privfamily1", SiteID: mainSite, Code: "priv1234", ShowHome: true, ShowPhotos: true,
 		Children: []familyChild{{ID: "childa", Name: "Aya", Colour: "blue"}, {ID: "childb", Name: "Bilal", Colour: "green"}},
 		Logs:     map[string]map[string]familyLog{date: {"childa|fajr": {Fard: "on-time"}, "childb|zuhr": {Fard: "qaza"}}}}
@@ -1043,5 +1043,95 @@ func TestChildCannotReachAnotherChildsDataOrPicture(t *testing.T) {
 	}
 	if got := familyRequest(h, "GET", "/api/family/screen/photo?site=main&i=0", "", "127.0.0.1:1"); got.Code != http.StatusNotFound {
 		t.Fatalf("screen photo served while pictures are off: %d", got.Code)
+	}
+}
+
+func TestFamilySecondaryHomeSiteAndCrossCookieMasjidIsolation(t *testing.T) {
+	s, err := newServer(t.TempDir(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(s.dataDir, "family-accounts.json"), []byte(`{"enabled":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Main site is a masjid; secondary site home2 is a home site.
+	s.setSiteConfig(mainSite, []byte(`{"site":{"mode":"masjid"}}`))
+	s.setSiteConfig("home2", []byte(`{"site":{"mode":"home"},"location":{"tz":"Pacific/Auckland"}}`))
+	s.setSiteConfig("site3", []byte(`{"site":{"mode":"home"}}`))
+
+	salt := randomHex(16)
+	pinHash, err := s.familyPasswordHash("123456", decodeHex(salt), pbkdfIter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	famHome := familyRecord{
+		ID:       "famhome2",
+		SiteID:   "home2",
+		Code:     "home2cod",
+		Children: []familyChild{{ID: "kidhome2", Name: "Aisha", Colour: "purple", Salt: salt, Hash: hex.EncodeToString(pinHash), Iter: pbkdfIter}},
+		Logs:     map[string]map[string]familyLog{},
+	}
+	famSite3 := familyRecord{
+		ID:       "famsite3",
+		SiteID:   "site3",
+		Code:     "site3cod",
+		Children: []familyChild{{ID: "kidsite3", Name: "Yusuf", Colour: "teal", Salt: salt, Hash: hex.EncodeToString(pinHash), Iter: pbkdfIter}},
+		Logs:     map[string]map[string]familyLog{},
+	}
+	for _, rec := range []familyRecord{famHome, famSite3} {
+		if err := s.familyStore.Create(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h := s.handler()
+	// Child login to home2 without ?site= query parameter must succeed even when main is masjid.
+	login := familyRequest(h, "POST", "/api/track/login", `{"code":"home2cod","name":"Aisha","pin":"123456","site":"home2"}`, "")
+	if login.Code != http.StatusOK {
+		t.Fatalf("child login on secondary home site failed when main is masjid: %d %s", login.Code, login.Body.String())
+	}
+	var homeChildCookie *http.Cookie
+	for _, c := range login.Result().Cookies() {
+		if c.Name == "salah_child" {
+			homeChildCookie = c
+		}
+	}
+	if homeChildCookie == nil {
+		t.Fatal("expected salah_child cookie")
+	}
+	if me := familyRequest(h, "GET", "/api/track/me", "", "", homeChildCookie); me.Code != http.StatusOK {
+		t.Fatalf("child session on home2 failed: %d %s", me.Code, me.Body.String())
+	}
+
+	// Issue parent session on home2 and child/parent sessions on site3, then switch site3 to masjid mode.
+	parentHomeTok, childMasjidTok, parentMasjidTok := "parent-home2-tok", "child-site3-tok", "parent-site3-tok"
+	for _, sess := range []familySession{
+		{TokenHash: hashSessionToken(parentHomeTok), FamilyID: famHome.ID, Expires: time.Now().Add(time.Hour)},
+		{TokenHash: hashSessionToken(childMasjidTok), FamilyID: famSite3.ID, ChildID: "kidsite3", Expires: time.Now().Add(time.Hour)},
+		{TokenHash: hashSessionToken(parentMasjidTok), FamilyID: famSite3.ID, Expires: time.Now().Add(time.Hour)},
+	} {
+		if err := s.familySessions.SaveSession(sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.setSiteConfig("site3", []byte(`{"site":{"mode":"masjid"}}`))
+
+	parentHomeCookie := &http.Cookie{Name: "salah_parent", Value: parentHomeTok}
+	childMasjidCookie := &http.Cookie{Name: "salah_child", Value: childMasjidTok}
+	parentMasjidCookie := &http.Cookie{Name: "salah_parent", Value: parentMasjidTok}
+
+	// Holding a valid parent cookie for home2 must NOT allow a child cookie for masjid site3 to read or write data.
+	for _, path := range []string{"/api/track/me", "/api/track/logs"} {
+		if got := familyRequest(h, "GET", path, "", "", parentHomeCookie, childMasjidCookie); got.Code != http.StatusNotFound {
+			t.Fatalf("cross-cookie masjid child leak on %s: got %d, want 404", path, got.Code)
+		}
+	}
+	// Holding a valid child cookie for home2 must NOT allow a parent cookie for masjid site3 to read data.
+	if got := familyRequest(h, "GET", "/api/family/me", "", "", homeChildCookie, parentMasjidCookie); got.Code != http.StatusNotFound {
+		t.Fatalf("cross-cookie masjid parent leak on /api/family/me: got %d, want 404", got.Code)
+	}
+	// Conversely, a stale masjid parent cookie must not block a valid child session on home2.
+	if got := familyRequest(h, "GET", "/api/track/me", "", "", parentMasjidCookie, homeChildCookie); got.Code != http.StatusOK {
+		t.Fatalf("stale masjid parent cookie blocked valid home2 child session: %d", got.Code)
 	}
 }

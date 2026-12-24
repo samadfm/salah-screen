@@ -402,7 +402,7 @@
       if (location.hash !== target) location.hash = target; else render();
     };
   });
-  window.addEventListener('hashchange', function () { closeMenu(); profileMessage = { text: '', ok: true }; render(); });
+  window.addEventListener('hashchange', function () { closeMenu(); profileMessage = { text: '', ok: true }; window.scrollTo(0, 0); render(); });
 
   /* ---------- sign in and out ---------- */
   function showLogin() {
@@ -423,7 +423,7 @@
   $('login').onsubmit = function (e) {
     e.preventDefault();
     $('error').textContent = '';
-    api('POST', 'track/login', { code: $('code').value.toLowerCase(), name: $('name').value, pin: $('pin').value, site: site })
+    api('POST', 'track/login?site=' + encodeURIComponent(site), { code: $('code').value.toLowerCase(), name: $('name').value, pin: $('pin').value, site: site })
       .then(function () { return api('GET', 'track/me'); })
       .then(start)
       .catch(function (err) { $('error').textContent = err.message; });
