@@ -576,7 +576,7 @@ func (s *server) handleFamilyLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	f, e := s.familyByEmail(q.Email)
 	valid := false
-	if e == nil {
+	if e == nil && len(q.Password) <= 1024 {
 		hash, hashErr := s.familyPasswordHash(q.Password, decodeHex(f.Salt), f.Iter)
 		if hashErr != nil {
 			httpError(w, 503, "password hashing is busy")
@@ -584,7 +584,7 @@ func (s *server) handleFamilyLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		valid = f.SiteID == q.Site && subtle.ConstantTimeCompare(hash, decodeHex(f.Hash)) == 1
 	} else {
-		if _, hashErr := s.familyPasswordHash(q.Password, make([]byte, 16), pbkdfIter); hashErr != nil {
+		if _, hashErr := s.familyPasswordHash("0000000000", make([]byte, 16), pbkdfIter); hashErr != nil {
 			httpError(w, 503, "password hashing is busy")
 			return
 		}
@@ -1312,7 +1312,7 @@ func (s *server) handleChildLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		validPIN = subtle.ConstantTimeCompare(hash, decodeHex(child.Hash)) == 1
 	} else {
-		if _, hashErr := s.familyPasswordHash(q.PIN, make([]byte, 16), pbkdfIter); hashErr != nil {
+		if _, hashErr := s.familyPasswordHash("000000", make([]byte, 16), pbkdfIter); hashErr != nil {
 			httpError(w, 503, "password hashing is busy")
 			return
 		}
