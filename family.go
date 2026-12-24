@@ -1412,10 +1412,13 @@ func familyStreak(logs map[string]map[string]familyLog, child, date string) int 
 	n := 0
 	for i := 0; i < 366; i++ {
 		score := scoreFamilyDay(logs, child, day.Format("2006-01-02"), defaultFamilyWeights())
-		if score.OnTime != 5 {
+		if score.OnTime == 5 {
+			n++
+		} else if i > 0 {
 			break
 		}
-		n++
+		// The day asked for may still be in progress, so an unfinished day does not
+		// reset the streak; it only stops counting at the first finished day that missed one.
 		day = day.AddDate(0, 0, -1)
 	}
 	return n

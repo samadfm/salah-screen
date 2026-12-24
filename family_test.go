@@ -1135,3 +1135,27 @@ func TestFamilySecondaryHomeSiteAndCrossCookieMasjidIsolation(t *testing.T) {
 		t.Fatalf("stale masjid parent cookie blocked valid home2 child session: %d", got.Code)
 	}
 }
+
+func TestFamilyStreakIgnoresUnfinishedDay(t *testing.T) {
+	logs := map[string]map[string]familyLog{}
+	full := func(date string) {
+		logs[date] = map[string]familyLog{}
+		for _, p := range familyFardPrayers {
+			logs[date]["c1|"+p] = familyLog{Fard: "on-time"}
+		}
+	}
+	full("2026-12-22")
+	full("2026-12-23")
+	logs["2026-12-24"] = map[string]familyLog{"c1|fajr": {Fard: "on-time"}}
+	if got := familyStreak(logs, "c1", "2026-12-24"); got != 2 {
+		t.Fatalf("streak during an unfinished day = %d, want 2", got)
+	}
+	full("2026-12-24")
+	if got := familyStreak(logs, "c1", "2026-12-24"); got != 3 {
+		t.Fatalf("streak after a full day = %d, want 3", got)
+	}
+	logs["2026-12-23"]["c1|asr"] = familyLog{Fard: "qaza"}
+	if got := familyStreak(logs, "c1", "2026-12-24"); got != 1 {
+		t.Fatalf("streak after a qaza yesterday = %d, want 1", got)
+	}
+}

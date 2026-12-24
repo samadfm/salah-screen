@@ -331,7 +331,7 @@
     s.stars = s.on + s.qaza + s.sunnah + s.nafl;
     s.onPct = s.count ? Math.round(s.on * 100 / (s.count * 5)) : 0;
     var streak = 0;
-    for (var i = 0; i < 400; i++) { var sc2 = scoreLine(logs[addDays(today, -i)] || {}, weights); if (sc2.on + sc2.qaza === 5) streak++; else if (i > 0) break; }
+    for (var i = 0; i < 400; i++) { var sc2 = scoreLine(logs[addDays(today, -i)] || {}, weights); if (sc2.on === 5) streak++; else if (i > 0) break; }
     s.streak = streak;
     return s;
   }
@@ -392,7 +392,7 @@
   function kidCard(r, D) {
     var c = r.child, s = r.st, card = el('article', null, 'kid-card'); card.dataset.colour = c.colour || '';
     var head = el('div', null, 'kid-head'); head.appendChild(childThumb(c));
-    var who = el('div'); who.appendChild(el('strong', kidName(c))); who.appendChild(el('span', s.streak ? 'Streak: ' + s.streak + ' day' + (s.streak === 1 ? '' : 's') + ' with all 5' : 'Every prayer is a fresh start', 'muted'));
+    var who = el('div'); who.appendChild(el('strong', kidName(c))); who.appendChild(el('span', s.streak ? 'Streak: ' + s.streak + ' day' + (s.streak === 1 ? '' : 's') + ' with all 5 on time' : 'Every prayer is a fresh start', 'muted'));
     head.appendChild(who); card.appendChild(head);
     var body = el('div', null, 'kid-body');
     body.appendChild(ring(s.avg, kidColour(c)));
