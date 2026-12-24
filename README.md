@@ -54,7 +54,7 @@ Most masjids already have a display, but most homes do not, even though almost e
 | **Children's prayer tracker** on their own iPhone or Android phone | **Several masjids on one server**, each with its own admin |
 | On time or Qaza for each Fard prayer, plus Sunnah, Witr and Nafl such as Tahajjud and Duha | Admins get Edit or View rights for the masjids they look after |
 | A star for every prayer and an attendance style history for each child | **Live preview** of every change before you save |
-| Parents see day, week and month history with a **score out of 100**; children see stars, and the score only if you allow it | Each screen joins with one link, or one command on a Raspberry Pi |
+| A **parent dashboard** with scores, charts, streaks and a day by day sheet; children see stars, and the score only if you allow it | Each screen joins with one link, or one command on a Raspberry Pi |
 | **Family stars board** on the TV for the whole week | Family details are never shown in masjid mode |
 
 Mix them as you like: a home can show Iqamah times, and a masjid can show start and end times.
@@ -71,7 +71,7 @@ Each child signs in once with the family code, their first name and a 6 digit PI
 |---|---|---|---|---|
 | ![Child's today page on iPhone](docs/screenshots/child-today-iphone.png) | ![Fajr marked on time with a star](docs/screenshots/child-marked-iphone.png) | ![Attendance style history](docs/screenshots/child-my-prayers.png) | ![Profile with picture and display name](docs/screenshots/child-profile.png) | ![Child's today page on Android](docs/screenshots/child-today-android.png) |
 
-| Parent: add children, family code and QR | Parent: prayer tracker and scores |
+| Parent: add children, family code and QR | Parent: prayer tracker dashboard |
 |---|---|
 | ![Family page in the admin console with the QR code](docs/screenshots/parent-family-setup.png) | ![Prayer tracker showing each child's prayers today](docs/screenshots/parent-prayer-tracker.png) |
 
@@ -167,7 +167,7 @@ Screens work out the prayer times themselves and keep the last settings, so they
 
 The person who installed Salah Screen is the parent. Sign in to `/admin/`, choose the home site, then open **Family**. Add each child with their first name and a colour. Salah Screen makes a six digit PIN; write it down and show it to that child once. Share the family code and child login link shown on the page. Open the link on the child's phone or tablet and choose **Add to Home screen**. The child signs in with the family code, first name and PIN and stays signed in for 365 days of use. The Family page also shows a QR code for the child link and a Print instructions button (one card per child, never the PIN). The child app has a menu with Today, My prayers (attendance view), My profile (picture, display name, age) and Sign out, plus Sunnah items, Witr and Nafl counters.
 
-Use **Prayer tracker** to see today's prayers or review a day, week, month or custom date range. You can correct a child's entry from the history. In Family, you can reset a PIN, sign out a child's devices, or remove a child. To show the children on the home display, enable that setting and open the private TV link on the display.
+Use **Prayer tracker** for the parent dashboard: pick Today, 7 days, 30 days, 3 months or your own dates, see each child's score, streak and stars, a daily score chart, which prayer needs the most encouragement, and a day by day sheet. Tap any day to see it or correct it, or download the period as a CSV file. In Family, you can reset a PIN, sign out a child's devices, or remove a child. To show the children on the home display, enable that setting and open the private TV link on the display.
 
 The family is created automatically the first time you open Family for a home site. A masjid site does not show family tracking. Changing a home site to masjid hides its family data; changing it back makes that data available again.
 

@@ -33,7 +33,7 @@ jobs:
           cp install/windows-kiosk.bat install/windows-screen.bat install/update-windows.ps1 install/install-linux.sh install/update-linux.sh install/kiosk-linux.sh install/salah-screen.service dist/
           (cd dist && sha256sum * > SHA256SUMS.txt)
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with: { files: "dist/*", body_path: docs/release-notes/v0.5.0.md }
+        with: { files: "dist/*", body_path: "docs/release-notes/${{ github.ref_name }}.md" }
   docker:
     needs: binaries
     runs-on: ubuntu-latest

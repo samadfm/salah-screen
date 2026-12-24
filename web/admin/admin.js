@@ -275,13 +275,11 @@
       }
     }).catch(function (e) { msg(e.message, true); });
   }
-  $('todayBtn').onclick = function () { $('trackerToday').hidden = false; $('trackerHistory').hidden = true; renderToday(); };
-  $('historyBtn').onclick = function () { $('trackerToday').hidden = true; $('trackerHistory').hidden = false; renderHistory(); };
   var fardNames = ['fajr', 'zuhr', 'asr', 'maghrib', 'isha'];
   var sunnahItems = [['sunnah-fajr', 'Fajr 2 before'], ['sunnah-zuhr', 'Zuhr 4 before'], ['sunnah-zuhr-after', 'Zuhr 2 after'], ['sunnah-asr', 'Asr 4 before (optional)'], ['sunnah-maghrib', 'Maghrib 2 after'], ['sunnah-isha', 'Isha 2 after'], ['sunnah-witr', 'Witr']];
   var sunnahScored = ['sunnah-fajr', 'sunnah-zuhr', 'sunnah-zuhr-after', 'sunnah-maghrib', 'sunnah-isha', 'sunnah-witr'];
   var naflItems = [['nafl-tahajjud', 'Tahajjud'], ['nafl-ishraq', 'Ishraq'], ['nafl-duha', 'Duha (Chasht)'], ['nafl-awwabin', 'Awwabin'], ['nafl-other', 'Other nafl']];
-  function dayStamp(d, tz) { if (tz) { try { var parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d), out = {}; parts.forEach(function (p) { out[p.type] = p.value; }); return out.year + '-' + out.month + '-' + out.day; } catch (e) { } } return d.toISOString().slice(0, 10); }
+  function dayStamp(d, tz) { if (tz) { try { var parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d), out = {}; parts.forEach(function (p) { out[p.type] = p.value; }); return out.year + '-' + out.month + '-' + out.day; } catch (e) { } } return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
   function prayerSelect(value, values) { var s = document.createElement('select'); values.forEach(function (v) { var o = el('option', v[1]); o.value = v[0]; s.appendChild(o); }); s.value = value || values[0][0]; return s; }
   function scoreLine(log, weights) {
     weights = weights || { fardOnTime: 14, fardQaza: 7, sunnah: 5, nafl: 5 };
@@ -295,28 +293,225 @@
     var total = maximum ? Math.round(Math.min(100, (fardPoints + sunnahPoints + naflPoints) * 100 / maximum) * 100) / 100 : 0;
     return { on: on, qaza: qaza, missed: missed, late: late, sunnah: sunnah, nafl: nafl, fard: fardPoints, sunnahPoints: sunnahPoints, naflPoints: naflPoints, total: total };
   }
-  function streakFrom(logs, child, now) { var count = 0; for (var i = 0; i < 365; i++) { var d = new Date(now); d.setDate(d.getDate() - i); var s = scoreLine(logs[dayStamp(d)] || {}); if (s.on + s.qaza === 5) count++; else break; } return count; }
-  function renderToday() {
+  // Prayer tracker dashboard for parents: summary cards, a daily score chart, prayer by prayer strength and a day by day sheet.
+  var dash = { period: '7', child: 'all', from: '', to: '', sel: null, data: null };
+  var childPalette = { blue: '#2563eb', green: '#16a34a', pink: '#db2777', purple: '#7c3aed', orange: '#ea580c', teal: '#0d9488', yellow: '#ca8a04', red: '#dc2626' };
+  var prayerLabels = { fajr: 'Fajr', zuhr: 'Zuhr', asr: 'Asr', maghrib: 'Maghrib', isha: 'Isha' };
+  function svgEl(tag, attrs, text) { var e = document.createElementNS('http://www.w3.org/2000/svg', tag); Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); }); if (text != null) e.textContent = text; return e; }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function addDays(stamp, n) { var d = new Date(stamp + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function fmtDay(stamp, opts) { return new Date(stamp + 'T12:00:00').toLocaleDateString(undefined, opts || { weekday: 'short', day: 'numeric', month: 'short' }); }
+  function kidColour(c) { return childPalette[c.colour] || '#0b7a5a'; }
+  function kidName(c) { return c.displayName || c.name || 'Child'; }
+  function dashDates(today) {
+    var out = [];
+    if (dash.period !== 'custom') { for (var i = Number(dash.period) - 1; i >= 0; i--) out.push(addDays(today, -i)); return out; }
+    var a = dash.from || addDays(today, -6), b = dash.to || today;
+    if (a > b) { var t = a; a = b; b = t; }
+    for (var d = a; d <= b && out.length < 370; d = addDays(d, 1)) out.push(d);
+    return out;
+  }
+  function childStats(logs, dates, weights, today) {
+    var s = { on: 0, qaza: 0, late: 0, sunnah: 0, nafl: 0, score: 0, active: 0, perfect: 0, count: 0, days: [], perPrayer: {} };
+    fardNames.forEach(function (k) { s.perPrayer[k] = { on: 0, qaza: 0, total: 0 }; });
+    dates.forEach(function (d) {
+      var log = logs[d] || {}, sc = scoreLine(log, weights);
+      s.days.push({ date: d, log: log, sc: sc, future: d > today });
+      if (d > today) return;
+      s.count++; s.on += sc.on; s.qaza += sc.qaza; s.late += sc.late; s.sunnah += sc.sunnah; s.nafl += sc.nafl; s.score += sc.total;
+      if (Object.keys(log).length) s.active++;
+      if (sc.on + sc.qaza === 5) s.perfect++;
+      fardNames.forEach(function (k) { var v = (log[k] || {}).fard, p = s.perPrayer[k]; p.total++; if (v === 'on-time') p.on++; else if (v === 'qaza') p.qaza++; });
+    });
+    s.notMarked = Math.max(0, s.count * 5 - s.on - s.qaza);
+    s.avg = s.count ? s.score / s.count : 0;
+    s.stars = s.on + s.qaza + s.sunnah + s.nafl;
+    s.onPct = s.count ? Math.round(s.on * 100 / (s.count * 5)) : 0;
+    var streak = 0;
+    for (var i = 0; i < 400; i++) { var sc2 = scoreLine(logs[addDays(today, -i)] || {}, weights); if (sc2.on + sc2.qaza === 5) streak++; else if (i > 0) break; }
+    s.streak = streak;
+    return s;
+  }
+  function renderTracker() {
+    var root = $('trackerDash');
+    if (!dash.data) { root.textContent = ''; root.appendChild(el('p', 'Loading prayers...', 'help')); }
     famApi('GET', '').then(function (f) {
-      var box = $('trackerToday'); box.textContent = ''; var d = dayStamp(new Date(), f.timezone);
-      (f.children || []).forEach(function (c) {
-        var row = el('article', null, 'adm-row'); row.appendChild(el('h3', c.name)); box.appendChild(row);
-        famApi('GET', '/logs?child=' + encodeURIComponent(c.id)).then(function (v) {
-          var log = (v.logs || {})[d] || {}, chips = el('div', null, 'prayer-chips');
-          fardNames.forEach(function (k) {
-            var item = log[k] || {}, value = item.fard || 'not-prayed';
-            var caption = value === 'on-time' ? 'on time' : value === 'qaza' ? 'qaza' : 'not prayed';
-            if (item.loggedLate && value === 'on-time') caption += ' (logged later)';
-            chips.appendChild(el('span', k + ': ' + caption, 'prayer-chip ' + value + (item.loggedLate ? ' late' : '')));
-          });
-          row.appendChild(chips);
-          var sums = scoreLine(log, f.weights);
-          row.appendChild(el('p', 'Fard ' + sums.fard.toFixed(1) + ' · Sunnah ' + sums.sunnahPoints.toFixed(1) + ' (' + sums.sunnah + ' done) · Nafl ' + sums.naflPoints.toFixed(1) + ' (' + sums.nafl + ' counted) · Stars: ' + '★'.repeat(Math.round(sums.total / 20)) + ' · Score: ' + sums.total.toFixed(1)));
-          if (sums.late) row.appendChild(el('p', sums.late + ' prayer' + (sums.late === 1 ? '' : 's') + ' marked On time after the prayer time ended. Use Correct today if that is not right.', 'help'));
-          if (perm === 'edit') row.appendChild(btn('Correct today', function () { editDay(row, c, d, log, function () { renderToday(); }); }, true));
-        });
+      var kids = f.children || [], today = dayStamp(new Date(), f.timezone);
+      if (!kids.length) { root.textContent = ''; root.appendChild(el('p', 'Add your children in Family first. Their prayers will appear here.', 'help')); return; }
+      return Promise.all(kids.map(function (c) { return famApi('GET', '/logs?child=' + encodeURIComponent(c.id)).then(function (v) { return { child: c, logs: v.logs || {} }; }); }))
+        .then(function (rows) { dash.data = { f: f, rows: rows, today: today }; if (dash.child !== 'all' && !kids.some(function (c) { return c.id === dash.child; })) dash.child = 'all'; drawDash(); });
+    }).catch(function (e) { msg(e.message, true); });
+  }
+  function segButton(group, value, label, current, onPick) {
+    var b = el('button', label, 'seg' + (value === current ? ' on' : '')); b.type = 'button'; b.setAttribute('aria-pressed', String(value === current)); b.dataset.group = group;
+    b.onclick = function () { onPick(value); }; return b;
+  }
+  function drawDash() {
+    var D = dash.data, root = $('trackerDash'); if (!D) return;
+    var dates = dashDates(D.today), weights = D.f.weights;
+    var rows = D.rows.map(function (r) { return { child: r.child, logs: r.logs, st: childStats(r.logs, dates, weights, D.today) }; });
+    var shown = dash.child === 'all' ? rows : rows.filter(function (r) { return r.child.id === dash.child; });
+    root.textContent = '';
+    // Toolbar: period and child filter
+    var bar = el('div', null, 'dash-toolbar'), periods = el('div', null, 'seg-group');
+    periods.setAttribute('role', 'group'); periods.setAttribute('aria-label', 'Period');
+    [['1', 'Today'], ['7', '7 days'], ['30', '30 days'], ['90', '3 months'], ['custom', 'Custom']].forEach(function (p) { periods.appendChild(segButton('period', p[0], p[1], dash.period, function (v) { dash.period = v; dash.sel = null; drawDash(); })); });
+    bar.appendChild(periods);
+    if (dash.period === 'custom') {
+      var range = el('div', null, 'dash-range'), from = document.createElement('input'), to = document.createElement('input');
+      from.type = to.type = 'date'; from.value = dates[0]; to.value = dates[dates.length - 1]; from.max = to.max = D.today;
+      from.setAttribute('aria-label', 'From'); to.setAttribute('aria-label', 'To');
+      from.onchange = to.onchange = function () { dash.from = from.value; dash.to = to.value; drawDash(); };
+      range.appendChild(from); range.appendChild(el('span', 'to')); range.appendChild(to); bar.appendChild(range);
+    }
+    var kidsSeg = el('div', null, 'seg-group'); kidsSeg.setAttribute('role', 'group'); kidsSeg.setAttribute('aria-label', 'Children');
+    if (rows.length > 1) kidsSeg.appendChild(segButton('child', 'all', 'All children', dash.child, function (v) { dash.child = v; dash.sel = null; drawDash(); }));
+    rows.forEach(function (r) { var b = segButton('child', r.child.id, kidName(r.child), dash.child, function (v) { dash.child = v; dash.sel = null; drawDash(); }); var dot = el('span', null, 'kid-dot c-' + (r.child.colour || 'green')); b.prepend(dot); kidsSeg.appendChild(b); });
+    bar.appendChild(kidsSeg);
+    bar.appendChild(btn('Download CSV', function () { downloadCsv(rows, dates); }, true));
+    root.appendChild(bar);
+    var span = dates.length === 1 ? fmtDay(dates[0], { weekday: 'long', day: 'numeric', month: 'long' }) : fmtDay(dates[0]) + ' to ' + fmtDay(dates[dates.length - 1]);
+    root.appendChild(el('p', span + (D.f.showScore ? '' : '. Children see their stars; scores are only shown to you.'), 'help'));
+    // Summary cards
+    var cards = el('div', null, 'dash-cards');
+    shown.forEach(function (r) { cards.appendChild(kidCard(r, D)); });
+    root.appendChild(cards);
+    if (dates.length > 1) root.appendChild(chartCard('Daily score', (dates.length > 14 ? 'The bold line is the 7 day average; dots are single days. ' : '') + 'Tap a dot to open that day.', scoreChart(shown, dates, D.today)));
+    if (dates.length > 1) root.appendChild(chartCard('Prayer by prayer', 'On time and made up, out of every prayer in this period. It shows which prayer needs the most encouragement.', prayerBars(shown)));
+    var sheets = el('div', null, 'dash-sheets');
+    shown.forEach(function (r) { sheets.appendChild(daySheet(r, dates, D)); });
+    root.appendChild(chartCard('Day by day', 'Tap a day to see the details or correct it.', sheets));
+    var legend = el('div', null, 'dash-legend');
+    [['on-time', 'On time'], ['late', 'On time, marked later'], ['qaza', 'Made up (Qaza)'], ['none', 'Not marked']].forEach(function (x) { var item = el('span'); item.appendChild(el('i', null, 'pdot ' + x[0])); item.appendChild(document.createTextNode(x[1])); legend.appendChild(item); });
+    root.appendChild(legend);
+    if (dash.sel) showDay(dash.sel.childId, dash.sel.date);
+  }
+  function kidCard(r, D) {
+    var c = r.child, s = r.st, card = el('article', null, 'kid-card'); card.dataset.colour = c.colour || '';
+    var head = el('div', null, 'kid-head'); head.appendChild(childThumb(c));
+    var who = el('div'); who.appendChild(el('strong', kidName(c))); who.appendChild(el('span', s.streak ? 'Streak: ' + s.streak + ' day' + (s.streak === 1 ? '' : 's') + ' with all 5' : 'Every prayer is a fresh start', 'muted'));
+    head.appendChild(who); card.appendChild(head);
+    var body = el('div', null, 'kid-body');
+    body.appendChild(ring(s.avg, kidColour(c)));
+    var grid = el('div', null, 'kid-stats');
+    [['On time', s.onPct + '%'], ['Made up', s.qaza], ['Not marked', s.notMarked], ['Sunnah', s.sunnah], ['Nafl', s.nafl], ['Stars', s.stars]].forEach(function (x) { var cell = el('div', null, 'stat'); cell.appendChild(el('b', String(x[1]))); cell.appendChild(el('span', x[0])); grid.appendChild(cell); });
+    body.appendChild(grid); card.appendChild(body);
+    var todayLog = r.logs[D.today] || {}, dots = el('div', null, 'kid-today'); dots.appendChild(el('span', 'Today', 'muted'));
+    fardNames.forEach(function (k) { var it = todayLog[k] || {}, v = it.fard === 'on-time' ? (it.loggedLate ? 'late' : 'on-time') : it.fard === 'qaza' ? 'qaza' : 'none'; var d = el('span', prayerLabels[k].charAt(0), 'pdot big ' + v); d.title = prayerLabels[k] + ': ' + (v === 'none' ? 'not marked' : v === 'qaza' ? 'made up' : v === 'late' ? 'on time, marked later' : 'on time'); dots.appendChild(d); });
+    card.appendChild(dots);
+    if (s.late) card.appendChild(el('p', s.late + ' prayer' + (s.late === 1 ? ' was' : 's were') + ' marked On time after the time ended. Tap the day below to check.', 'help'));
+    return card;
+  }
+  function ring(value, colour) {
+    var r = 34, circ = 2 * Math.PI * r, v = Math.max(0, Math.min(100, value || 0));
+    var s = svgEl('svg', { viewBox: '0 0 84 84', class: 'ring', role: 'img', 'aria-label': 'Average score ' + v.toFixed(0) + ' out of 100' });
+    s.appendChild(svgEl('circle', { cx: 42, cy: 42, r: r, class: 'ring-bg' }));
+    s.appendChild(svgEl('circle', { cx: 42, cy: 42, r: r, class: 'ring-fg', stroke: colour, 'stroke-dasharray': (circ * v / 100).toFixed(1) + ' ' + circ.toFixed(1), transform: 'rotate(-90 42 42)' }));
+    s.appendChild(svgEl('text', { x: 42, y: 45, class: 'ring-num' }, v.toFixed(0)));
+    s.appendChild(svgEl('text', { x: 42, y: 60, class: 'ring-sub' }, 'score'));
+    return s;
+  }
+  function chartCard(title, help, content) { var c = el('section', null, 'dash-panel'); c.appendChild(el('h3', title)); if (help) c.appendChild(el('p', help, 'help')); c.appendChild(content); return c; }
+  function scoreChart(shown, dates, today) {
+    var W = 760, H = 240, L = 34, R = 12, T = 12, B = 30, wrap = el('div', null, 'chart-wrap');
+    var s = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart', role: 'img', 'aria-label': 'Daily score for each child' });
+    var x = function (i) { return L + (dates.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (dates.length - 1)); }, y = function (v) { return T + (100 - v) * (H - T - B) / 100; };
+    [0, 25, 50, 75, 100].forEach(function (v) { s.appendChild(svgEl('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'grid' })); s.appendChild(svgEl('text', { x: L - 6, y: y(v) + 4, class: 'axis end' }, String(v))); });
+    var step = Math.max(1, Math.ceil(dates.length / 8));
+    dates.forEach(function (d, i) { if ((i % step === 0 && (i === dates.length - 1 || dates.length - 1 - i >= step / 2)) || i === dates.length - 1) s.appendChild(svgEl('text', { x: x(i), y: H - 8, class: 'axis mid' }, fmtDay(d, { day: 'numeric', month: 'short' }))); });
+    var tip = el('div', null, 'chart-tip'); tip.hidden = true;
+    shown.forEach(function (r) {
+      var col = kidColour(r.child), pts = [];
+      r.st.days.forEach(function (day, i) { if (!day.future) pts.push([x(i), y(day.sc.total), day, i]); });
+      var smooth = dates.length > 14;
+      if (pts.length > 1) s.appendChild(svgEl('polyline', { points: pts.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' '), class: smooth ? 'line faint' : 'line', stroke: col }));
+      if (smooth && pts.length > 1) {
+        var avg = pts.map(function (p, j) { var from = Math.max(0, j - 6), sum = 0; for (var q = from; q <= j; q++) sum += pts[q][2].sc.total; return p[0].toFixed(1) + ',' + y(sum / (j - from + 1)).toFixed(1); });
+        s.appendChild(svgEl('polyline', { points: avg.join(' '), class: 'line', stroke: col }));
+      }
+      pts.forEach(function (p) {
+        var dot = svgEl('circle', { cx: p[0], cy: p[1], r: dates.length > 45 ? 3 : dates.length > 14 ? 4 : 5, class: 'pt', fill: col, tabindex: '0' });
+        var label = kidName(r.child) + ', ' + fmtDay(p[2].date) + ': score ' + p[2].sc.total.toFixed(0) + ', ' + (p[2].sc.on + p[2].sc.qaza) + ' of 5 prayed';
+        dot.appendChild(svgEl('title', {}, label));
+        var showTip = function () { tip.textContent = label; tip.hidden = false; var box = s.getBoundingClientRect(); tip.style.left = Math.min(box.width - 10, Math.max(10, p[0] * box.width / W)) + 'px'; tip.style.top = (p[1] * box.height / H) + 'px'; };
+        dot.addEventListener('mouseenter', showTip); dot.addEventListener('focus', showTip);
+        dot.addEventListener('mouseleave', function () { tip.hidden = true; }); dot.addEventListener('blur', function () { tip.hidden = true; });
+        var pick = function () { dash.sel = { childId: r.child.id, date: p[2].date }; showDay(r.child.id, p[2].date); };
+        dot.addEventListener('click', pick); dot.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+        s.appendChild(dot);
       });
     });
+    wrap.appendChild(s); wrap.appendChild(tip);
+    return wrap;
+  }
+  function prayerBars(shown) {
+    var box = el('div', null, 'pbars');
+    shown.forEach(function (r) {
+      var group = el('div', null, 'pbar-group'); if (shown.length > 1) group.appendChild(el('h4', kidName(r.child)));
+      fardNames.forEach(function (k) {
+        var p = r.st.perPrayer[k], tot = p.total || 1, on = p.on * 100 / tot, qz = p.qaza * 100 / tot;
+        var row = el('div', null, 'pbar-row'); row.appendChild(el('span', prayerLabels[k], 'pbar-name'));
+        var s = svgEl('svg', { viewBox: '0 0 100 10', preserveAspectRatio: 'none', class: 'pbar', role: 'img', 'aria-label': prayerLabels[k] + ': ' + Math.round(on) + ' percent on time, ' + Math.round(qz) + ' percent made up' });
+        s.appendChild(svgEl('rect', { x: 0, y: 0, width: 100, height: 10, class: 'pbar-bg' }));
+        s.appendChild(svgEl('rect', { x: 0, y: 0, width: on.toFixed(2), height: 10, class: 'pbar-on' }));
+        s.appendChild(svgEl('rect', { x: on.toFixed(2), y: 0, width: qz.toFixed(2), height: 10, class: 'pbar-qz' }));
+        row.appendChild(s); row.appendChild(el('span', Math.round(on + qz) + '%', 'pbar-val'));
+        group.appendChild(row);
+      });
+      box.appendChild(group);
+    });
+    return box;
+  }
+  function daySheet(r, dates, D) {
+    var wrap = el('div', null, 'sheet'); wrap.appendChild(el('h4', kidName(r.child)));
+    var t = el('table', null, 'sheet-table'), head = el('tr'), cols = el('colgroup');
+    ['c-day', 'c-p', 'c-p', 'c-p', 'c-p', 'c-p', 'c-n', 'c-n', 'c-s'].forEach(function (c) { cols.appendChild(el('col', null, c)); }); t.appendChild(cols);
+    ['Day', 'F', 'Z', 'A', 'M', 'I', 'Sunnah', 'Nafl', 'Score'].forEach(function (h) { head.appendChild(el('th', h)); });
+    var thead = el('thead'); thead.appendChild(head); t.appendChild(thead);
+    var tb = el('tbody');
+    r.st.days.slice().reverse().forEach(function (day) {
+      if (day.future) return;
+      var tr = el('tr', null, 'sheet-row'); tr.tabIndex = 0;
+      if (dash.sel && dash.sel.childId === r.child.id && dash.sel.date === day.date) tr.classList.add('picked');
+      tr.appendChild(el('td', day.date === D.today ? 'Today' : fmtDay(day.date)));
+      fardNames.forEach(function (k) { var it = day.log[k] || {}, v = it.fard === 'on-time' ? (it.loggedLate ? 'late' : 'on-time') : it.fard === 'qaza' ? 'qaza' : 'none'; var td = el('td'); var d = el('i', null, 'pdot ' + v); d.title = prayerLabels[k]; td.appendChild(d); tr.appendChild(td); });
+      tr.appendChild(el('td', String(day.sc.sunnah))); tr.appendChild(el('td', String(day.sc.nafl)));
+      var sc = el('td', day.sc.total.toFixed(0), 'score-cell ' + (day.sc.total >= 80 ? 'hi' : day.sc.total >= 50 ? 'mid' : 'lo')); tr.appendChild(sc);
+      var pick = function () { dash.sel = { childId: r.child.id, date: day.date }; showDay(r.child.id, day.date); };
+      tr.onclick = pick; tr.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } };
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb); wrap.appendChild(t);
+    return wrap;
+  }
+  function showDay(childId, date) {
+    var D = dash.data; if (!D) return;
+    var r = D.rows.filter(function (x) { return x.child.id === childId; })[0]; if (!r) return;
+    var old = $('dashDay'); if (old) old.remove();
+    document.querySelectorAll('.sheet-row.picked').forEach(function (x) { x.classList.remove('picked'); });
+    var log = r.logs[date] || {}, sc = scoreLine(log, D.f.weights), panel = el('section', null, 'dash-panel day-panel'); panel.id = 'dashDay';
+    var head = el('div', null, 'kid-head'); head.appendChild(childThumb(r.child)); var who = el('div'); who.appendChild(el('strong', kidName(r.child))); who.appendChild(el('span', fmtDay(date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), 'muted')); head.appendChild(who);
+    head.appendChild(btn('Close', function () { dash.sel = null; panel.remove(); }, true)); panel.appendChild(head);
+    var chips = el('div', null, 'prayer-chips');
+    fardNames.forEach(function (k) { var it = log[k] || {}, v = it.fard || 'not-prayed'; var cap = v === 'on-time' ? 'on time' : v === 'qaza' ? 'made up' : 'not marked'; if (it.loggedLate && v === 'on-time') cap += ', marked later'; chips.appendChild(el('span', prayerLabels[k] + ': ' + cap, 'prayer-chip ' + v + (it.loggedLate ? ' late' : ''))); });
+    panel.appendChild(chips);
+    var extras = [];
+    sunnahItems.forEach(function (x) { if ((log[x[0]] || {}).sunnah) extras.push('Sunnah ' + x[1]); });
+    naflItems.forEach(function (x) { var n = Number((log[x[0]] || {}).nafl || 0); if (n) extras.push(x[1] + ' x ' + n); });
+    panel.appendChild(el('p', extras.length ? extras.join(', ') : 'No Sunnah or Nafl marked.', 'help'));
+    panel.appendChild(el('p', 'Score ' + sc.total.toFixed(0) + ' out of 100 · Stars ' + (sc.on + sc.qaza + sc.sunnah + sc.nafl)));
+    if (perm === 'edit') panel.appendChild(btn('Correct this day', function () { editDay(panel, r.child, date, log, function () { msg('Saved.'); renderTracker(); }); }, true));
+    var anchor = document.querySelector('.dash-cards');
+    if (anchor) anchor.after(panel); else $('trackerDash').appendChild(panel);
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    document.querySelectorAll('.sheet-row').forEach(function (tr) { if (tr.closest('.sheet') && tr.closest('.sheet').firstChild.textContent === kidName(r.child) && tr.firstChild.textContent === (date === D.today ? 'Today' : fmtDay(date))) tr.classList.add('picked'); });
+  }
+  function downloadCsv(rows, dates) {
+    var lines = [['Child', 'Date', 'Fajr', 'Zuhr', 'Asr', 'Maghrib', 'Isha', 'Sunnah', 'Nafl', 'Score'].join(',')];
+    var safe = function (v) { v = String(v); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+    rows.forEach(function (r) { dates.forEach(function (d) { if (d > dash.data.today) return; var log = r.logs[d] || {}, sc = scoreLine(log, dash.data.f.weights); lines.push([safe(kidName(r.child)), d].concat(fardNames.map(function (k) { var it = log[k] || {}; return it.fard === 'on-time' ? (it.loggedLate ? 'on time (marked later)' : 'on time') : it.fard === 'qaza' ? 'qaza' : 'not marked'; })).concat([sc.sunnah, sc.nafl, sc.total.toFixed(0)]).join(',')); }); });
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })); a.download = 'prayer-tracker-' + dates[0] + '-to-' + dates[dates.length - 1] + '.csv';
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
   function editDay(container, child, date, existing, done) {
     var form = el('div', null, 'adm-row'), values = {};
@@ -328,8 +523,6 @@
     }));
     container.appendChild(form);
   }
-  function rangeDates(period,anchor,from,to){var end=new Date(anchor+'T12:00:00'),start=new Date(end);if(period==='week'){var day=(end.getDay()+6)%7;start.setDate(end.getDate()-day);}else if(period==='month')start=new Date(end.getFullYear(),end.getMonth(),1);else if(period==='custom')start=new Date(from+'T12:00:00');else start=new Date(end);var final=period==='custom'?new Date(to+'T12:00:00'):end;var out=[];for(var d=new Date(start);d<=final&&out.length<370;d.setDate(d.getDate()+1))out.push(dayStamp(d));return out;}
-  function renderHistory(){famApi('GET','').then(function(f){var box=$('trackerHistory');box.textContent='';(f.children||[]).forEach(function(c){var row=el('article',null,'adm-row');row.appendChild(el('h3',c.name));var period=prayerSelect('day',[['day','Day'],['week','Week'],['month','Month'],['custom','Custom range']]);var anchor=document.createElement('input');anchor.type='date';anchor.value=dayStamp(new Date(),f.timezone);var from=document.createElement('input');from.type='date';from.value=anchor.value;var to=document.createElement('input');to.type='date';to.value=anchor.value;row.appendChild(period);row.appendChild(anchor);row.appendChild(from);row.appendChild(to);var results=el('div');row.appendChild(results);function show(){famApi('GET','/logs?child='+encodeURIComponent(c.id)).then(function(v){results.textContent='';var logs=v.logs||{},dates=rangeDates(period.value,anchor.value,from.value,to.value),total={on:0,qaza:0,missed:0,sunnah:0,nafl:0},seen=0;dates.forEach(function(d){var log=logs[d]||{};var sc=scoreLine(log,f.weights);total.on+=sc.on;total.qaza+=sc.qaza;total.missed+=sc.missed;total.sunnah+=sc.sunnah;total.nafl+=sc.nafl;if(Object.keys(log).length)seen++;var entry=el('section',null,'adm-row');entry.appendChild(el('h4',d));entry.appendChild(el('p','Fard: '+sc.on+' on time · '+sc.qaza+' qaza · '+sc.missed+' not prayed · score '+sc.fard.toFixed(1)));entry.appendChild(el('p','Sunnah score '+sc.sunnahPoints.toFixed(1)+' · Nafl score '+sc.naflPoints.toFixed(1)));entry.appendChild(el('p','Score '+sc.total.toFixed(1)));if(perm==='edit')entry.appendChild(btn('Correct day',function(){editDay(entry,c,d,log,show);},true));results.appendChild(entry);});results.prepend(el('p','Period totals: '+total.on+' on time · '+total.qaza+' qaza · '+total.missed+' not prayed · Sunnah '+total.sunnah+' · Nafl '+total.nafl+' · Streak '+streakFrom(logs,c.id,new Date())+' days · '+seen+' days with entries'));});}row.appendChild(btn('Show history',show,true));box.appendChild(row);});});}
   function screenUrl(id) { return location.origin + '/display/' + (id === 'main' ? '' : '?site=' + id); }
   function permSelect(val) {
     var sel = document.createElement('select');
@@ -413,11 +606,12 @@
     $('tabs').classList.remove('menu-open');
     $('sectionMenuBtn').setAttribute('aria-expanded', 'false');
     window.scrollTo(0, 0);
+    document.body.classList.toggle('tab-wide', t === 'tracker');
     if (window.innerWidth < 900) { var heading = document.querySelector('section.tab[data-tab="' + t + '"] h1, section.tab[data-tab="' + t + '"] h2'); if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); } }
     if (t === 'times') { read(); preview(); }
     if (t === 'sites' || (t === 'families' && familyAccountsEnabled)) renderAdmin();
     if (t === 'family') renderHomeFamily();
-    if (t === 'tracker') renderToday();
+    if (t === 'tracker') renderTracker();
   });
   $('sectionMenuBtn').onclick = function () {
     var open = $('tabs').classList.toggle('menu-open');

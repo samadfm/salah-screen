@@ -37,6 +37,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	// Embed the time zone database. The Docker image and Windows have none, and without it
+	// every site fell back to UTC, so a home in New Zealand saw yesterday until the UTC day changed.
+	_ "time/tzdata"
 )
 
 const appName = "Salah Screen"
